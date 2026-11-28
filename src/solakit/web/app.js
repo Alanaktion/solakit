@@ -40,52 +40,77 @@ export class SolaApp extends SolaElement {
     } = this.actions;
     return html`
       <a class="skip" href="#draft">Skip to message</a>
-      <aside class="sidebar" aria-label="Topics">
-        <div class="brand">🌙 ${agentName}</div>
-        <button @click=${newTopic} id="new-topic">
-          <sola-icon name="Plus"></sola-icon> New topic
-        </button>
-        <div class="topic-search-tools">
-          <input
-            id="topic-search"
-            type="search"
-            aria-label="Search topics by title"
-            placeholder="Search topics…"
-            maxlength="256"
-            @input=${action(() => loadTopics())}
-          />
-          <button type="button" id="manage-topics" aria-haspopup="dialog"
-            @click=${action(() => $('topic-manager-component').show())}>
-            <sola-icon name="ListChecks"></sola-icon> Manage topics
+      <div id="sidebar-slot">
+        <aside id="sidebar" class="sidebar" aria-label="Topics">
+          <div class="sidebar-heading">
+            <div class="brand">🌙 ${agentName}</div>
+            <button type="button" id="topics-close" class="icon-button drawer-only"
+              aria-label="Close topics" title="Close topics" autofocus
+              @click=${() => $('topics-drawer').close()}>
+              <sola-icon name="X"></sola-icon>
+            </button>
+          </div>
+          <button class="primary" @click=${newTopic} id="new-topic">
+            <sola-icon name="Plus"></sola-icon> New topic
           </button>
-        </div>
-        <nav id="topics" aria-label="Choose a topic"></nav>
-        <button @click=${action(() => loadTopics(true))} id="more-topics" hidden>
-          More topics
-        </button>
-        <label class="archive-toggle"
-          ><input @change=${action(() => loadTopics())} id="archived-topics" type="checkbox" />
-          Archived topics</label
-        >
-        <div class="sidebar-footer">
-          <button @click=${action(openSettings)} id="settings-open" aria-haspopup="dialog">
-            <sola-icon name="Settings"></sola-icon> Settings</button
-          ><button @click=${action(logout)} id="logout">
-            <sola-icon name="LogOut"></sola-icon> Sign out
-          </button>
-        </div>
-      </aside>
+          <div class="topic-search">
+            <sola-icon name="Search"></sola-icon>
+            <input
+              id="topic-search"
+              type="search"
+              aria-label="Search topics by title"
+              placeholder="Search topics…"
+              maxlength="256"
+              @input=${action(() => loadTopics())}
+            />
+          </div>
+          <label class="archive-toggle"
+            ><input @change=${action(() => loadTopics())} id="archived-topics" type="checkbox" />
+            Archived topics</label
+          >
+          <div class="topic-list">
+            <nav id="topics" aria-label="Choose a topic"></nav>
+            <button @click=${action(() => loadTopics(true))} id="more-topics" hidden>
+              More topics
+            </button>
+          </div>
+          <div class="sidebar-footer">
+            <button type="button" id="manage-topics" aria-haspopup="dialog"
+              @click=${action(() => $('topic-manager-component').show())}>
+              <sola-icon name="ListChecks"></sola-icon> Manage topics
+            </button>
+            <button @click=${action(openSettings)} id="settings-open" aria-haspopup="dialog">
+              <sola-icon name="Settings"></sola-icon> Settings</button
+            ><button @click=${action(logout)} id="logout">
+              <sola-icon name="LogOut"></sola-icon> Sign out
+            </button>
+          </div>
+        </aside>
+      </div>
+      <dialog id="topics-drawer" aria-label="Topics"
+        @close=${() => {
+          $('topics-open').setAttribute('aria-expanded', String($('topics-drawer').open));
+        }}></dialog>
       <main @dragenter=${dragFiles} @dragover=${dragFiles} @dragleave=${dragFiles} @drop=${dropFiles}>
         <header class="topbar">
-          <div>
-            <h1 id="topic-title">Conversation</h1>
-            <p id="topic-mode">A little room to think.</p>
-          </div>
-          <button @click=${editTopic} id="topic-edit" aria-haspopup="dialog" disabled>
-            <sola-icon name="SlidersHorizontal"></sola-icon> Topic details
+          <button type="button" id="topics-open" class="icon-button drawer-only"
+            aria-label="Open topics" title="Open topics" aria-haspopup="dialog"
+            aria-controls="topics-drawer" aria-expanded="false"
+            @click=${() => this.openTopics()}>
+            <sola-icon name="PanelLeftOpen"></sola-icon>
           </button>
+          <div class="topic-heading">
+            <h1 id="topic-title">Conversation</h1>
+            <p id="topic-mode" hidden></p>
+          </div>
+          <div class="topbar-actions">
+            <p id="connection" role="status" aria-atomic="true" data-state="connecting">Connecting</p>
+            <button @click=${editTopic} id="topic-edit" class="icon-button" aria-haspopup="dialog"
+              aria-label="Topic details" title="Topic details" hidden>
+              <sola-icon name="SlidersHorizontal"></sola-icon>
+            </button>
+          </div>
         </header>
-        <p id="connection" role="status" aria-live="polite">Connecting…</p>
         <p id="reply-status" class="sr-only" role="status" aria-atomic="true"></p>
         <p id="copy-status" class="sr-only" role="status"></p>
         <div id="notice" role="alert" hidden>
@@ -103,7 +128,7 @@ export class SolaApp extends SolaElement {
           <section @scroll=${historyScroll} id="history" aria-label="Conversation" tabindex="0">
             <button @click=${action(older)} id="older" hidden>Load older conversation</button>
             <div id="empty">
-              <h2>What’s on your mind?</h2>
+              <h2>Start a conversation</h2>
               <p id="empty-hint">Start a topic, then send ${agentName} a message.</p>
               <button @click=${newTopic} id="empty-new-topic" class="primary">
                 Start a topic
@@ -132,16 +157,16 @@ export class SolaApp extends SolaElement {
             required
           ></textarea>
           <div class="composer-actions">
-            <button id="attach-files" type="button" disabled
+            <button id="attach-files" type="button" aria-label="Attach files" title="Attach files" disabled
               @click=${() => $('attachment-files').click()}>
-              <sola-icon name="Paperclip"></sola-icon> Attach files
+              <sola-icon name="Paperclip"></sola-icon> <span>Attach files</span>
             </button>
             <span id="compose-hint" role="status"
               >Enter to send · Shift + Enter for a new line</span
             >
-            <label
-              >Profile
-              <select @change=${saveDraft} id="profile">
+            <label>
+              <span class="profile-label">Profile</span>
+              <select @change=${saveDraft} id="profile" aria-label="Profile">
                 <option value="">Server default</option>
               </select></label
             >
@@ -315,6 +340,22 @@ export class SolaApp extends SolaElement {
   }
 
   firstUpdated() {
+    const narrow = matchMedia('(width < 700px)');
+    const placeSidebar = () => {
+      const sidebar = $('sidebar');
+      const drawer = $('topics-drawer');
+      const focused = sidebar.contains(document.activeElement) && document.activeElement;
+      if (!narrow.matches && drawer.open) drawer.close();
+      (narrow.matches ? drawer : $('sidebar-slot')).append(sidebar);
+      if (focused) {
+        const target = narrow.matches ? $('topics-open')
+          : focused.id === 'topics-close' ? $('new-topic') : focused;
+        target.focus({ preventScroll: true });
+      }
+      if (!narrow.matches) this.actions.revealTopic();
+    };
+    narrow.addEventListener('change', placeSidebar);
+    placeSidebar();
     const evidence = $('evidence');
     if (!('closedBy' in evidence)) {
       // The backdrop and the dialog padding both target the dialog itself.
@@ -335,5 +376,12 @@ export class SolaApp extends SolaElement {
       });
     }
     this.actions.initialize();
+  }
+
+  openTopics() {
+    $('topics-open').focus({ preventScroll: true });
+    $('topics-drawer').showModal();
+    $('topics-open').setAttribute('aria-expanded', 'true');
+    this.actions.revealTopic();
   }
 }

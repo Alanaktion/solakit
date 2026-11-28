@@ -56,6 +56,25 @@ const settings = createSettings({
 });
 const { loadProfiles, openSettings } = settings;
 
+const connectionLabels = {
+  connecting: ['Connecting', 'Connecting to Solakit.'],
+  connected: ['Connected', 'Connected to the live event stream.'],
+  ready: ['Connected', 'Connected. Create a topic to begin.'],
+  polling: ['Polling', 'Polling · checking for updates every 5 seconds'],
+  reconnecting: ['Reconnecting', 'Reconnecting · checking for updates every 5 seconds'],
+  offline: ['Offline', 'Offline · drafts are kept in this tab'],
+  signedOut: ['Sign in', 'Sign in to reconnect. Drafts and pending submissions are retained in this tab.']
+};
+
+function setConnection(state) {
+  const [label, detail] = connectionLabels[state];
+  const status = $('connection');
+  status.dataset.state = state;
+  status.title = detail;
+  text(status, label);
+  text($('transport-detail'), detail);
+}
+
 function requireLogin() {
   loggedIn = false;
   closeResult(false);
@@ -63,14 +82,12 @@ function requireLogin() {
   resetFileDrop();
   updateComposer();
   stopTransport();
+  $('topics-drawer').close();
   if (!$('login-dialog').open) {
     $('login-dialog').showModal();
     $('password').focus();
   }
-  text(
-    $('connection'),
-    'Sign in to reconnect. Drafts and pending submissions are retained in this tab.'
-  );
+  setConnection('signedOut');
 }
 function preserveScroll(action, prepend = false) {
   const history = $('history');
@@ -353,28 +370,28 @@ function stopTransport() {
   polling = null;
   clearTimeout(retryStream);
 }
-function startPolling() {
+function startPolling(state = navigator.onLine ? 'reconnecting' : 'offline') {
+  setConnection(state);
   if (polling) return;
   for (const turn of turns.values()) {
     turn.preview = '';
     turn.performUpdate();
   }
-  text(
-    $('connection'),
-    navigator.onLine
-      ? 'Reconnecting · checking for updates every 5 seconds'
-      : 'Offline · drafts are kept in this tab'
-  );
   polling = setInterval(() => queueRefresh([...runs.keys()]), 5000);
 }
 function connect() {
   stopTransport();
-  if (!selected || !loggedIn) return;
-  if ($('poll-only').checked) {
-    startPolling();
-    text($('connection'), 'Polling · checking for updates every 5 seconds');
+  if (!loggedIn) return;
+  if (!selected) {
+    setConnection(navigator.onLine ? 'ready' : 'offline');
     return;
   }
+  if ($('poll-only').checked) {
+    startPolling(navigator.onLine ? 'polling' : 'offline');
+    return;
+  }
+  if ($('connection').dataset.state !== 'reconnecting')
+    setConnection(navigator.onLine ? 'connecting' : 'offline');
   const token = generation;
   const stream = new EventSource(
     `/api/v1/sessions/${selected}/events${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`
@@ -384,7 +401,7 @@ function connect() {
     if (token !== generation) return;
     clearInterval(polling);
     polling = null;
-    text($('connection'), 'Connected');
+    setConnection('connected');
   };
   const snapshot = (event) => {
     if (token !== generation) return;
@@ -613,6 +630,7 @@ function setTopicHeading() {
   const topic = topics.get(selected);
   const title = topic ? topic.title || 'Untitled topic' : 'Conversation';
   text($('topic-title'), title);
+  $('topic-title').title = title;
   document.title = `${agentName} · ${title}`;
   const modes = {
     shared: 'Shared memory',
@@ -621,8 +639,9 @@ function setTopicHeading() {
   };
   text(
     $('topic-mode'),
-    topic ? `${modes[topic.mode]}${topic.archived ? ' · archived' : ''}` : 'A little room to think.'
+    topic ? `${modes[topic.mode]}${topic.archived ? ' · archived' : ''}` : ''
   );
+  $('topic-mode').hidden = !topic;
   text(
     $('empty-hint'),
     topic
@@ -630,12 +649,15 @@ function setTopicHeading() {
       : `Start a topic, then send ${agentName} a message.`
   );
   $('empty-new-topic').hidden = !!topic;
-  $('topic-edit').disabled = !topic;
+  $('topic-edit').hidden = !topic;
   updateComposer();
 }
 async function selectTopic(id) {
   saveDraft();
   stopTransport();
+  const fromDrawer = $('topics-drawer').open;
+  if (fromDrawer) $('topics-drawer').close();
+  setConnection(navigator.onLine ? 'connecting' : 'offline');
   const url = new URL(window.location.href);
   if (url.searchParams.has('session') && url.searchParams.get('session') !== id) {
     url.searchParams.delete('session');
@@ -656,7 +678,7 @@ async function selectTopic(id) {
   turns.clear();
   retryable = null;
   $('turns').replaceChildren();
-  if (closeResult(false)) $('history').focus({ preventScroll: true });
+  if (closeResult(false) || fromDrawer) $('history').focus({ preventScroll: true });
   text($('reply-status'), '');
   olderMessages = olderRuns = 0;
   messagesDone = runsDone = false;
@@ -676,7 +698,7 @@ async function selectTopic(id) {
   $('history').scrollTop = $('history').scrollHeight;
   connect();
 }
-function renderTopics() {
+function renderTopics(revealSelection = true) {
   const ids = new Set([...pinnedIds, ...topicIds]);
   const visible = [...ids].map((id) => topics.get(id));
   if (topics.has(selected) && !ids.has(selected) && !$('topic-search').value.trim())
@@ -693,13 +715,14 @@ function renderTopics() {
           aria-current=${topic.id === selected ? 'page' : nothing}
           @click=${action(() => selectTopic(topic.id))}
         >
-          ${topic.pinned ? html`<sola-icon name="Pin"></sola-icon><span class="sr-only">Pinned: </span>` : nothing}${`${topic.title || 'Untitled topic'}${topic.archived ? ' (archived)' : ''}`}
+          ${topic.pinned ? html`<sola-icon name="Pin"></sola-icon><span class="sr-only">Pinned: </span>` : nothing}
+          <span class="topic-label" title=${topic.title || 'Untitled topic'}>${`${topic.title || 'Untitled topic'}${topic.archived ? ' (archived)' : ''}`}</span>
         </button>
       `
     )}`,
     $('topics')
   );
-  revealTopic();
+  if (revealSelection) revealTopic();
 }
 function revealTopic() {
   $(`topic-${selected}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -739,7 +762,7 @@ async function loadTopics(more = false, signal) {
   }
   topicCursor = result.next;
   $('more-topics').hidden = result.items.length < 50;
-  renderTopics();
+  renderTopics(!more);
 }
 
 async function openManagedTopic(id) {
@@ -871,7 +894,7 @@ async function boot() {
         : topics.has(selected) ? selected : topics.has(saved) ? saved : topics.keys().next().value
     );
   else {
-    text($('connection'), 'Connected · create a topic to begin');
+    setConnection(navigator.onLine ? 'ready' : 'offline');
     setTopicHeading();
   }
 }
@@ -1125,12 +1148,13 @@ async function saveTopic(event) {
 }
 
 function initialize() {
+  setConnection('connecting');
   for (const item of outbox) item.sending = false;
   window.addEventListener('online', connect);
   window.addEventListener('resize', revealTopic);
   window.addEventListener('offline', () => {
     stopTransport();
-    startPolling();
+    if (loggedIn) startPolling();
   });
   window.addEventListener('pagehide', saveDraft);
   for (const type of ['dragover', 'drop']) window.addEventListener(type, (event) => {
@@ -1169,6 +1193,7 @@ document.querySelector('sola-app').actions = {
   initialize,
   newTopic,
   loadTopics,
+  revealTopic,
   openManagedTopic,
   markManagedTopicsArchived,
   refreshManagedTopics,

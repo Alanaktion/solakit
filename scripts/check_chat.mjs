@@ -50,6 +50,20 @@ const check = async (name, action) => {
   console.log(`passed: ${name}`);
 };
 const waitFor = async (predicate) => page.waitForFunction(predicate, null, { timeout: 20000 });
+const openTopics = async (target = page) => {
+  if (await target.locator('#topics-open').isVisible() &&
+      await target.locator('#topics-drawer').isHidden()) {
+    await target.locator('#topics-drawer #sidebar').waitFor({ state: 'attached' });
+    await target.locator('#topics-open').click();
+  }
+};
+const closeTopics = async () => {
+  if (await page.locator('#topics-close').isVisible()) await page.locator('#topics-close').click();
+};
+const sidebarClick = async (selector) => {
+  await openTopics();
+  await page.locator(selector).click();
+};
 const send = async (content) => {
   await page.locator('#draft').fill(content);
   await page.locator('#send').click();
@@ -69,6 +83,7 @@ try {
   await page.goto(fixture.origin);
   await check('configured agent name and optional user.css override', async () => {
     await page.locator('#login-dialog[open]').waitFor();
+    assert.equal(await page.locator('#connection').textContent(), 'Sign in');
     assert.equal(await page.locator('.brand').innerText(), `🌙 ${agentName}`);
     assert.equal(await page.locator('#login-title').innerText(), `Welcome to ${agentName}`);
     assert.equal(await page.locator('#draft').getAttribute('placeholder'), `Message ${agentName}…`);
@@ -291,6 +306,7 @@ try {
       await page.getByRole('status').filter({ hasText: 'No matching topics.' }).waitFor();
       assert.equal(await page.locator('#topics button').count(), 0);
       await page.setViewportSize({ width: 390, height: 844 });
+      await openTopics();
       assert(await search.evaluate((el) => el.getBoundingClientRect().right <= innerWidth));
       await page.screenshot({
         path: path.join(options.output, 'topic-search-mobile.png'), fullPage: true
@@ -365,6 +381,7 @@ try {
     await audit('topic-manager-mobile');
     await page.screenshot({ path: path.join(options.output, 'topic-manager-mobile.png') });
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator('#sidebar-slot #manage-topics').waitFor();
     await page.keyboard.press('Escape');
     await manager.waitFor({ state: 'hidden' });
     assert(await launcher.evaluate((button) => button === document.activeElement));
@@ -452,6 +469,7 @@ try {
       return [topic.id, first.id, second.id];
     }, { title, transcript });
     await page.setViewportSize({ width: 320, height: 760 });
+    await openTopics();
     await page.getByRole('button', { name: 'Manage topics' }).press('Enter');
     const manager = page.getByRole('dialog', { name: 'Manage topics' });
     await manager.getByRole('combobox', { name: 'Status' }).selectOption('all');
@@ -1004,6 +1022,7 @@ try {
         turns: document.querySelectorAll('.turn').length
       }));
       await context.setOffline(true);
+      await waitFor(() => document.querySelector('#connection').textContent === 'Offline');
       await page.waitForTimeout(1500);
       assert.equal(await page.locator('.preview:not([hidden])').count(), 0);
       await page.locator('#draft').fill('Offline editable draft');
@@ -1038,6 +1057,13 @@ try {
   await check('polling fallback and retrying a lost receipt reuse the admission key', async () => {
     await page.locator('#settings-open').click();
     await page.getByText('Diagnostics', { exact: true }).click();
+    await page.locator('#poll-only').check();
+    assert.equal(await page.locator('#connection').textContent(), 'Polling');
+    assert.match(await page.locator('#transport-detail').innerText(), /every 5 seconds/);
+    await page.route('**/api/v1/sessions/*/events*', (route) => route.abort('failed'), { times: 1 });
+    await page.locator('#poll-only').uncheck();
+    await waitFor(() => document.querySelector('#connection').textContent === 'Reconnecting');
+    assert.match(await page.locator('#transport-detail').innerText(), /^Reconnecting/);
     await page.locator('#poll-only').check();
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
     const keys = [],
@@ -1393,6 +1419,45 @@ try {
     await waitFor(() => /^(Connected|Polling)/.test(document.querySelector('#connection').textContent));
     assert.equal(await page.locator('#draft').inputValue(), draft);
   });
+  await check('mobile topic drawer preserves filters, restores focus and leaves the chat in view', async () => {
+    const current = await page.locator('#topics [aria-current=page]').getAttribute('id');
+    const search = page.locator('#topic-search');
+    const archived = page.locator('#archived-topics');
+    const drawer = page.getByRole('dialog', { name: 'Topics', exact: true });
+    const opener = page.getByRole('button', { name: 'Open topics', exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#topics-drawer #sidebar').waitFor({ state: 'attached' });
+    assert(await drawer.isHidden());
+    await opener.press('Enter');
+    await drawer.waitFor();
+    assert.equal(await opener.getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'topics-close');
+    await audit('topics-drawer');
+    await search.fill('drawer state fixture');
+    await archived.check();
+    await drawer.getByText('No matching topics.', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await search.waitFor();
+    assert.equal(await search.inputValue(), 'drawer state fixture');
+    assert(await archived.isChecked());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openTopics();
+    assert.equal(await search.inputValue(), 'drawer state fixture');
+    assert(await archived.isChecked());
+    await search.fill('');
+    await archived.uncheck();
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden' });
+    await waitFor(() => document.querySelector('#topics-open').getAttribute('aria-expanded') === 'false');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'topics-open');
+    await openTopics();
+    const next = current === 'topic-' + fixture.topic ? fixture.other : fixture.topic;
+    await page.locator('#topic-' + next).click();
+    await drawer.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'history');
+    await sidebarClick('#' + current);
+    await waitFor(() => /^(Connected|Polling)$/.test(document.querySelector('#connection').textContent));
+  });
   await check('narrow layout, keyboard focus, labels and reduced motion', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1417,17 +1482,18 @@ try {
       path: path.join(options.output, 'chat-mobile.png'),
       fullPage: true
     });
-    await page.locator('#settings-open').click();
+    await sidebarClick('#settings-open');
     await page.screenshot({
       path: path.join(options.output, 'settings-mobile.png'),
       fullPage: true
     });
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-open');
+    await closeTopics();
   });
   await check('every Settings tab and the job editor fit a narrow viewport', async () => {
     await page.setViewportSize({ width: 320, height: 568 });
-    await page.locator('#settings-open').click();
+    await sidebarClick('#settings-open');
     for (const name of ['Memory', 'Profiles & tools', 'Search', 'Diagnostics', 'Security', 'Schedules']) {
       await page.getByRole('tab', { name, exact: true }).click();
       assert(await page.locator('#settings').evaluate((el) => el.scrollWidth <= el.clientWidth));
@@ -1440,6 +1506,7 @@ try {
     await page.screenshot({ path: path.join(options.output, 'job-editor-mobile.png'), fullPage: true });
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
+    await closeTopics();
   });
   await check(
     'light/dark mobile layouts, Settings and evidence fit narrow and short viewports',
@@ -1469,18 +1536,39 @@ try {
               layout.historyHeight > 0,
             `${colorScheme} ${JSON.stringify(layout)}`
           );
-          await page.locator('#settings-open').click();
-          assert(
-            await page.locator('#settings').evaluate((el) => el.scrollWidth <= el.clientWidth)
-          );
+          if (viewport.width !== 390) {
+            await page.screenshot({
+              path: path.join(options.output, `chat-${viewport.width}-${colorScheme}.png`)
+            });
+          }
+          if (viewport.width === 320) {
+            assert(await page.locator('#topic-title').evaluate((heading) => {
+              const original = heading.textContent;
+              try {
+                heading.textContent = 'Long topic title '.repeat(16);
+                const actions = document.querySelector('.topbar-actions').getBoundingClientRect();
+                return heading.scrollWidth > heading.clientWidth &&
+                  heading.getBoundingClientRect().right <= actions.left &&
+                  actions.right <= innerWidth;
+              } finally {
+                heading.textContent = original;
+              }
+            }));
+          }
+          await openTopics();
           assert(
             await page.locator('#topics [aria-current=page]').evaluate((el) => {
               const box = el.getBoundingClientRect(),
-                nav = el.parentElement.getBoundingClientRect();
-              return box.left < nav.right && box.right > nav.left;
+                list = el.closest('.topic-list').getBoundingClientRect();
+              return box.height > 0 && box.top < list.bottom && box.bottom > list.top;
             })
           );
+          await sidebarClick('#settings-open');
+          assert(
+            await page.locator('#settings').evaluate((el) => el.scrollWidth <= el.clientWidth)
+          );
           await page.keyboard.press('Escape');
+          await closeTopics();
         }
         await page.setViewportSize({ width: 390, height: 844 });
         await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -1488,12 +1576,15 @@ try {
           path: path.join(options.output, `chat-mobile-${colorScheme}.png`),
           fullPage: true
         });
-        await page.locator('#settings-open').click();
+        await openTopics();
+        await page.screenshot({ path: path.join(options.output, `topics-mobile-${colorScheme}.png`) });
+        await sidebarClick('#settings-open');
         await page.screenshot({
           path: path.join(options.output, `settings-mobile-${colorScheme}.png`),
           fullPage: true
         });
         await page.keyboard.press('Escape');
+        await closeTopics();
         await page
           .getByRole('button', {
             name: 'Inspect evidence',
@@ -1519,7 +1610,17 @@ try {
         fixture.topic
       );
       await touch.goto(fixture.origin);
-      await touch.locator('#topic-' + fixture.topic + '[aria-current=page]').waitFor();
+      await touch.locator('#topic-' + fixture.topic + '[aria-current=page]').waitFor({ state: 'attached' });
+      await touchContext.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: fixture.origin });
+      const copy = touch.getByRole('button', { name: 'Copy message', exact: true }).last();
+      await copy.tap();
+      await touch.getByRole('button', { name: 'Copied message', exact: true }).waitFor();
+      assert.match(await touch.evaluate(() => navigator.clipboard.readText()), /Settled answer 500/);
+      await touch.setViewportSize({ width: 320, height: 568 });
+      assert(await touch.evaluate(() =>
+        document.getElementById('profile').getBoundingClientRect().top ===
+        document.getElementById('send').getBoundingClientRect().top));
+      await touch.setViewportSize({ width: 390, height: 844 });
       const heights = await touch
         .locator('button, select, summary, label:has(input[type=checkbox])')
         .evaluateAll((elements) =>
@@ -1532,6 +1633,7 @@ try {
             .map((el) => el.getBoundingClientRect().height)
         );
       assert(heights.length > 0 && heights.every((height) => height >= 44));
+      await openTopics(touch);
       await touch.locator('#topic-' + fixture.image_topic).tap();
       const launcher = touch.getByRole('button', { name: 'Open image from your message' });
       await launcher.tap();
@@ -1554,8 +1656,9 @@ try {
     });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: path.join(options.output, 'chat-large-text.png'), fullPage: true });
+    await page.locator('#draft').focus();
+    await openTopics();
     for (const selector of ['#draft', '#settings-open']) {
-      await page.locator(selector).focus();
       assert(
         await page.locator(selector).evaluate((el) => {
           const box = el.getBoundingClientRect();
@@ -1563,18 +1666,21 @@ try {
         })
       );
     }
-    await page.locator('#settings-open').click();
+    await sidebarClick('#settings-open');
     assert(await page.locator('#settings').evaluate((el) => el.scrollWidth <= el.clientWidth));
     await audit('settings-large-text');
     await page.screenshot({ path: path.join(options.output, 'settings-large-text.png'), fullPage: true });
     await page.keyboard.press('Escape');
+    await closeTopics();
     await page.evaluate(() => {
       const sheet = document.styleSheets[0];
       sheet.deleteRule(sheet.cssRules.length - 1);
     });
     await page.emulateMedia({ forcedColors: 'active' });
+    await openTopics();
     const current = page.locator('#topics [aria-current=page]');
     assert.equal(await current.evaluate((el) => getComputedStyle(el).outlineStyle), 'solid');
+    await closeTopics();
     await page.emulateMedia({ forcedColors: 'none' });
     await page.setViewportSize({ width: 320, height: 256 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -1586,7 +1692,7 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
   });
   await check('single-use topics explain why another submission is unavailable', async () => {
-    await page.locator('#new-topic').click();
+    await sidebarClick('#new-topic');
     await page.locator('#topic-name').fill('Ephemeral browser verification');
     await page.locator('#mode').selectOption('ephemeral');
     await page.locator('#topic-form button.primary').click();
@@ -1604,7 +1710,7 @@ try {
     assert.equal(await page.locator('.message.user').count(), 1);
   });
   await check('picker and conversation drop stage source files and a raster image in the same draft', async () => {
-    await page.locator('#new-topic').click();
+    await sidebarClick('#new-topic');
     await page.locator('#topic-name').fill('Attachment verification');
     await page.locator('#mode').selectOption('shared');
     await page.locator('#topic-form button.primary').click();
@@ -1694,7 +1800,7 @@ try {
       failed = true;
       return route.abort('failed');
     });
-    await page.locator('#topic-' + fixture.image_topic).click();
+    await sidebarClick('#topic-' + fixture.image_topic);
     const thumbnail = page.locator('.message-attachment img').first();
     await preview.getByText('Open image', { exact: true }).waitFor();
     assert(await thumbnail.isHidden());
@@ -1736,7 +1842,7 @@ try {
       if (url.pathname.startsWith(artifactBase)) requests.push(url.search);
     };
     page.on('request', recordRequest);
-    await page.locator('#topic-' + fixture.result_topic).click();
+    await sidebarClick('#topic-' + fixture.result_topic);
     const rows = page.locator('.work-row');
     const dialog = page.locator('#result-dialog');
     const generated = rows.filter({ hasText: /images.generate.*succeeded/ });
@@ -1787,7 +1893,7 @@ try {
     await dialog.locator('summary').click();
     const csrf = (await context.cookies()).find((cookie) => cookie.name === 'sola_csrf').value;
     await context.setOffline(true);
-    await page.getByText(/Offline · drafts|Reconnecting · checking/).waitFor();
+    await waitFor(() => document.querySelector('#connection').textContent === 'Offline');
     const completed = await page.request.post(`${fixture.origin}/api/v1/fixture/complete-image`, {
       headers: { Origin: fixture.origin, 'X-CSRF-Token': csrf }
     });
@@ -1834,7 +1940,7 @@ try {
     await waitFor(() => document.querySelector('#connection').textContent === 'Connected');
   });
   await check('retry resumes a failed reply in the same turn and keeps the draft', async () => {
-    await page.locator('#new-topic').click();
+    await sidebarClick('#new-topic');
     await page.locator('#topic-name').fill('Retry a failed reply');
     await page.locator('#mode').selectOption('shared');
     await page.locator('#topic-form button.primary').click();
@@ -1865,7 +1971,7 @@ try {
     await page.locator('#draft').fill('');
   });
   await check('delegation links open the authenticated child transcript and run evidence', async () => {
-    await page.locator('#new-topic').click();
+    await sidebarClick('#new-topic');
     await page.locator('#topic-name').fill('Delegation browser verification');
     await page.locator('#mode').selectOption('shared');
     await page.locator('#topic-form button.primary').click();
@@ -1899,7 +2005,7 @@ try {
     await page.keyboard.press('Escape');
   });
   await check('topic follow-up survives a lost receipt and publishes once when due', async () => {
-    await page.locator('#new-topic').click();
+    await sidebarClick('#new-topic');
     await page.locator('#topic-name').fill('Follow-up browser verification');
     await page.locator('#mode').selectOption('isolated');
     await page.locator('#topic-form button.primary').click();
@@ -1940,15 +2046,16 @@ try {
     await page.reload();
     await message.waitFor();
     assert.equal(await message.count(), 1);
-    await page.locator('#settings-open').click();
+    await sidebarClick('#settings-open');
     await job.getByRole('button', { name: 'Occurrences', exact: true }).click();
     await job.getByText(/completed · message · Delivery delivered/).waitFor();
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+    await closeTopics();
   });
   await check('Feeds proposal review, keyboard reader and isolated discussion', async () => {
     await send(`Suggest the fixture feed ${Date.now()}`);
     await page.locator('.message.assistant').getByText('Fixture feed proposed.').waitFor();
-    await page.locator('#settings-open').click();
+    await sidebarClick('#settings-open');
     await page.getByRole('tab', { name: 'Security', exact: true }).focus();
     await page.keyboard.press('ArrowLeft');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-feeds');
@@ -1997,7 +2104,7 @@ try {
     await page.getByRole('heading', { name: 'A first story', exact: true }).waitFor();
     await page.locator('.message.user').getByText('What is in the fixture excerpt?').waitFor();
     await page.locator('.message.assistant').getByText('I read the external feed excerpt.').waitFor();
-    await page.locator('#settings-open').click();
+    await sidebarClick('#settings-open');
     await page.getByRole('tab', { name: 'Feeds', exact: true }).click();
     await feeds.getByRole('button', { name: 'Subscriptions', exact: true }).click();
     page.once('dialog', (dialog) => dialog.accept());
@@ -2009,7 +2116,7 @@ try {
   await check('chat copies original Markdown and fenced code with optional syntax colors', async () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: fixture.origin });
     const readClipboard = () => page.evaluate(() => navigator.clipboard.readText());
-    await page.locator('#new-topic').click();
+    await sidebarClick('#new-topic');
     await page.locator('#topic-name').fill('Clipboard browser verification');
     await page.locator('#mode').selectOption('isolated');
     await page.locator('#topic-form button.primary').click();
@@ -2024,8 +2131,10 @@ try {
     const copyMessage = (message) => message.getByRole('button', { name: 'Copy message', exact: true });
     const reply = `Sola heard: ${source}\n\n<img src=x onerror="window.PWNED=true"> [bad](javascript:alert(1)) **Safe bold**`;
     for (const [message, expected] of [[sent, source], [received, reply]]) {
+      await copyMessage(message).locator('sola-icon[name=Copy] svg').waitFor();
       await copyMessage(message).click();
-      await message.getByRole('button', { name: 'Copied message', exact: true }).waitFor();
+      await message.getByRole('button', { name: 'Copied message', exact: true })
+        .locator('sola-icon[name=Check] svg').waitFor();
       assert.equal(await readClipboard(), expected);
     }
 

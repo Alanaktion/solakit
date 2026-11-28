@@ -76,13 +76,16 @@ function copyOnHttp(source) {
 }
 
 export function copyButton(source, kind) {
-  const label = kind === 'code' ? 'Copy' : 'Copy message';
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'copy-button';
+  button.className = 'icon-button copy-button';
+  const icon = document.createElement('sola-icon');
+  button.append(icon);
   const setLabel = (copied) => {
-    button.textContent = copied ? 'Copied' : label;
-    button.setAttribute('aria-label', `${copied ? 'Copied' : 'Copy'} ${kind}`);
+    const label = `${copied ? 'Copied' : 'Copy'} ${kind}`;
+    icon.setAttribute('name', copied ? 'Check' : 'Copy');
+    button.title = label;
+    button.setAttribute('aria-label', label);
   };
   setLabel(false);
   let reset;

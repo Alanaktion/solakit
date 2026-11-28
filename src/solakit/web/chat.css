@@ -60,7 +60,7 @@ sola-app {
   min-height: 100dvh;
   height: 100dvh;
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
 }
 button,
 input,
@@ -101,6 +101,19 @@ button:disabled {
 }
 .primary:hover:not(:disabled) {
   background: var(--accent-hover);
+}
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-height);
+  padding: 0;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+}
+.icon-button:is(:hover, :focus-visible) {
+  color: var(--ink);
 }
 :focus-visible {
   outline: 3px solid var(--accent);
@@ -177,13 +190,27 @@ textarea::placeholder {
 input[type='checkbox'] {
   accent-color: var(--accent);
 }
+#sidebar-slot {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
 .sidebar {
-  padding: 16px 12px 12px;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 16px 12px 12px;
   background: var(--surface);
+  border-inline-end: 1px solid var(--line);
   min-height: 0;
+  overflow: auto;
+}
+.sidebar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .brand {
   font:
@@ -193,49 +220,95 @@ input[type='checkbox'] {
     'Segoe UI Emoji',
     'Segoe UI Symbol',
     'Noto Color Emoji';
-  padding: 0 8px 8px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
 }
-.topic-search-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.drawer-only {
+  display: none;
 }
-#manage-topics {
-  white-space: nowrap;
+#new-topic {
+  margin-block: 8px 4px;
+  text-align: start;
 }
-#topics {
-  flex: 1;
+.topic-search {
+  position: relative;
+}
+.topic-search sola-icon {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--muted);
+  pointer-events: none;
+}
+#topic-search {
+  padding-inline-start: 32px;
+}
+.archive-toggle {
+  margin: 0;
+  padding-inline: 4px;
+  color: var(--muted);
+}
+.topic-list {
+  flex: 1 0 56px;
+  min-height: 0;
   overflow: auto;
   padding: 4px;
   scroll-padding: 4px;
+  overscroll-behavior: contain;
+}
+#topics {
+  display: grid;
+  gap: 4px;
+}
+#topics .meta {
+  margin: 0;
+  padding: 8px;
 }
 #topics button {
-  display: block;
-  text-align: left;
-  width: 100%;
-  border: 0;
-  margin-bottom: 4px;
-  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+  min-width: 0;
+  border-color: transparent;
+  padding-inline: 8px;
+}
+.topic-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #topics button[aria-current='page'] {
   background: var(--tint);
   font-weight: 600;
   box-shadow: inset 3px 0 var(--accent);
 }
-.archive-toggle {
-  font-size: 0.875rem;
-  color: var(--muted);
-  margin: 0;
+#more-topics {
+  width: 100%;
+  margin-top: 4px;
 }
 .sidebar-footer {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  flex: none;
 }
-.sidebar-footer button {
-  flex: 1;
-  padding: 4px 8px;
+#manage-topics {
+  grid-column: 1 / -1;
+}
+.sidebar-footer button,
+#more-topics {
+  border-color: transparent;
+  color: var(--muted);
+  text-align: start;
+  padding-inline: 8px;
 }
 main {
+  --chat-gutter: 24px;
+  --chat-measure: 800px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -243,20 +316,23 @@ main {
   position: relative;
 }
 .topbar {
-  padding: 12px 24px 4px;
+  padding: 8px var(--chat-gutter);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
+  border-bottom: 1px solid var(--line);
 }
-.topbar > div {
+.topic-heading {
+  flex: 1;
   min-width: 0;
 }
-.topbar > button {
-  flex-shrink: 0;
+.topbar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
 }
 .topbar p,
-#connection,
 #compose-hint,
 .meta {
   color: var(--muted);
@@ -264,15 +340,37 @@ main {
 }
 .topbar h1 {
   margin: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .topbar p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 #connection {
-  padding: 0 24px;
-  margin: 0 0 4px;
-  min-height: 1.5em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+#connection::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+#connection:is([data-state='connected'], [data-state='ready'])::before {
+  color: var(--syntax-string);
+}
+#connection:is([data-state='reconnecting'], [data-state='polling'])::before {
+  color: var(--warn);
+}
+#connection:is([data-state='offline'], [data-state='signedOut'])::before {
+  color: var(--danger);
 }
 #notice {
   color: var(--danger);
@@ -294,11 +392,13 @@ main {
   min-height: 0;
   overflow: auto;
   overflow-anchor: none;
-  padding: 12px max(24px, calc((100% - 800px) / 2));
+  padding: 16px max(var(--chat-gutter), calc((100% - var(--chat-measure)) / 2));
   scroll-padding: 8px;
 }
 #empty {
-  margin: 32px 0;
+  max-width: 30rem;
+  margin: clamp(32px, 12dvh, 112px) auto 32px;
+  text-align: center;
 }
 #empty h2 {
   font-family: Georgia, serif;
@@ -309,8 +409,11 @@ main {
 }
 .turn {
   display: block;
-  margin: 0 0 20px;
+  margin: 0 0 24px;
   min-width: 0;
+}
+.turn:last-child {
+  margin-bottom: 0;
 }
 .message {
   margin: 12px 0;
@@ -329,10 +432,6 @@ main {
 .message .author {
   font-size: 0.875rem;
   font-weight: 600;
-}
-.copy-button {
-  flex-shrink: 0;
-  color: var(--muted);
 }
 .clipboard-input {
   position: fixed;
@@ -397,11 +496,8 @@ code {
 }
 .code-toolbar {
   justify-content: flex-end;
-  padding: 4px 8px;
+  padding: 0 4px;
   border-bottom: 1px solid var(--line);
-}
-.code-toolbar .copy-button {
-  min-inline-size: 5rem;
 }
 .code-block pre {
   margin: 0;
@@ -540,10 +636,10 @@ details[data-tone='warn'] > summary,
   }
 }
 #composer {
-  width: calc(100% - 48px);
-  max-width: 800px;
+  width: calc(100% - 2 * var(--chat-gutter));
+  max-width: var(--chat-measure);
   align-self: center;
-  margin: 8px 24px 16px;
+  margin: 8px var(--chat-gutter) max(12px, env(safe-area-inset-bottom));
   border: 1px solid var(--control-line);
   border-radius: var(--radius);
   background: var(--paper);
@@ -631,6 +727,9 @@ details[data-tone='warn'] > summary,
   gap: 8px;
   flex-wrap: wrap;
 }
+#attach-files {
+  margin-inline-end: auto;
+}
 .composer-actions label {
   margin: 0;
   display: flex;
@@ -652,7 +751,9 @@ details[data-tone='warn'] > summary,
 #outbox {
   max-height: 128px;
   overflow: auto;
-  margin: 0 24px;
+  width: calc(100% - 2 * var(--chat-gutter));
+  max-width: var(--chat-measure);
+  align-self: center;
 }
 .pending {
   display: flex;
@@ -957,113 +1058,67 @@ sola-topic-manager {
   }
 }
 @media (max-width: 800px) {
+  main {
+    --chat-gutter: 16px;
+  }
+}
+@media (width < 700px) {
   sola-app {
-    grid-template-columns: 192px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
-  .topbar {
-    padding: 8px 16px 4px;
+  #sidebar-slot {
+    display: none;
   }
-  #connection {
-    padding: 0 16px;
+  .drawer-only {
+    display: inline-grid;
+  }
+  #topics-drawer[open] {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    width: min(304px, calc(100% - 24px));
+    height: 100dvh;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  #topics-drawer .sidebar {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  main {
+    --chat-gutter: 12px;
+  }
+  .topbar,
+  .topbar-actions {
+    gap: 4px;
   }
 }
 @media (max-width: 560px) {
-  sola-app {
-    display: flex;
-    flex-direction: column;
-  }
-  .sidebar {
-    padding: 8px 12px;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 8px;
-  }
-  .brand {
-    font-size: 1.25rem;
-    padding: 0;
-  }
-  .brand span {
-    display: none;
-  }
-  .archive-toggle {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
-  }
-  #new-topic {
-    grid-column: 1;
-    grid-row: 2;
-    padding: 4px 8px;
-    justify-self: start;
-    white-space: nowrap;
-  }
-  .topic-search-tools {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-row: 3;
-    grid-template-columns: minmax(72px, 1fr) minmax(0, max-content);
-  }
-  #topic-search {
-    min-width: 0;
-  }
-  #manage-topics {
-    white-space: normal;
-  }
-  #topics {
-    display: flex;
-    grid-column: 1 / -1;
-    grid-row: 4;
-    min-width: 0;
-    max-height: 72px;
-    gap: 8px;
-  }
-  #topics button {
-    width: auto;
-    flex-shrink: 0;
-    max-width: 192px;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    overflow: hidden;
-  }
-  .sidebar-footer {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
-  }
-  .sidebar-footer button {
-    padding: 4px 8px;
-  }
-  #more-topics {
-    grid-column: 1 / -1;
-  }
-  #empty {
-    margin: 32px 0;
-  }
-  main {
-    flex: 1;
-  }
-  .topbar > button {
-    padding: 4px 8px;
-  }
-  #history {
-    padding: 8px 12px;
-  }
   #notice {
     padding: 8px 16px;
-  }
-  #composer {
-    margin: 8px 12px max(12px, env(safe-area-inset-bottom));
-    width: calc(100% - 24px);
   }
   #draft {
     height: 3rem;
   }
-  .composer-actions {
-    gap: 8px;
+  #attach-files {
+    display: inline-grid;
+    place-items: center;
+    width: var(--control-height);
+    padding: 0;
+    border-color: transparent;
+    color: var(--muted);
+    font-size: 1rem;
+  }
+  #attach-files:not(:disabled):is(:hover, :focus-visible) {
+    color: var(--ink);
+  }
+  #attach-files span {
+    display: none;
   }
   .composer-actions select {
-    max-width: 120px;
+    max-width: 136px;
   }
   #send {
     padding: 4px 12px;
@@ -1089,6 +1144,11 @@ sola-topic-manager {
     padding: 8px 12px;
   }
 }
+@media (max-width: 360px) {
+  .profile-label {
+    display: none;
+  }
+}
 @media (any-pointer: coarse) {
   :root {
     --control-height: 44px;
@@ -1101,9 +1161,6 @@ sola-topic-manager {
 @media (max-height: 480px) and (max-width: 560px) {
   sola-app {
     height: auto;
-  }
-  .sidebar {
-    flex-shrink: 0;
   }
   #history {
     flex: auto;

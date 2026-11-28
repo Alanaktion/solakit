@@ -5,8 +5,8 @@ named by `http.password_env` set. Open `http://127.0.0.1:8765/` (or your explici
 configured origin) and sign in. The server serves the HTML, CSS and Lit components
 from the core wheel. Components import the bundled `lit-core.min.js` locally;
 icons come from the bundled Lucide `lucide.min.js` (ISC) through a light-DOM
-`<sola-icon name="…">` element, always decorative beside visible text;
-there is no frontend build, package installation or external CDN. The app shell,
+`<sola-icon name="…">` element. Icon buttons have accessible names.
+There is no frontend build, package installation or external CDN. The app shell,
 conversation turns, job cards and artifact viewer use light DOM to share the
 stylesheet and preserve native labels, keyboard navigation and fragment links.
 See [HTTP authentication and deployment](contracts/api.md) for LAN HTTP and remote HTTPS setup.
@@ -109,7 +109,8 @@ interrupted work, memory extraction state and staged notes have separate labels.
 A staged note is not a claim that memory extraction succeeded. Compaction text
 appears in a tinted **Context summary** card, with a result launcher for
 the compaction record. The original turns remain in the conversation. Topic
-details can rename, pin or archive a topic.
+details can rename, pin or archive a topic. Open them with the sliders button
+in the conversation header, next to the connection indicator.
 Use **Search topics** above the topic list to find a title/name by a partial,
 case-insensitive match, including topics beyond the first page. Pinned topics
 always appear first, including pins beyond the first page and pins whose titles
@@ -120,7 +121,10 @@ The Archived topics checkbox searches/lists archived topics instead of active on
 Archived and already-used ephemeral topics explain why sending is unavailable;
 their drafts remain editable. Single-use topics require a new topic for another
 run. Error notices can be dismissed without removing an uncertain submission
-from the outbox. The selected topic stays visible in narrow-screen navigation.
+from the outbox. On narrow screens, **Open topics** in the conversation header
+opens the topic drawer. The selected topic scrolls into view there. Pick a topic
+to return to the conversation, or use **Close topics** or Escape to dismiss the
+drawer.
 
 Use **Manage topics** to browse across active and archived topics. Filters combine
 title, profile, memory mode, status, creation date and last activity. A profile
@@ -214,14 +218,16 @@ The run-evidence dialog has **All records** and **Model requests** tabs, each wi
 independent pagination and authorized artifact inspection. Close it with the X,
 Escape, or a click or tap outside the dialog. Settings loads each section on
 demand, so an unavailable diagnostic service does not block the other sections.
-Streaming failure still falls back to five-second polling and retries
-SSE; both transports use the same record maps and stable IDs. Sign-in expiry
-retains drafts and pending submissions.
+The header shows the current connection state. Settings → Diagnostics shows
+transport details and the polling control. Streaming failure falls back to
+five-second polling and retries SSE. Both transports use the same record maps
+and stable IDs. Sign-in expiry retains drafts and pending submissions.
 
 Markdown supports paragraphs, headings, emphasis, lists, quotations, code and
-explicit HTTP/HTTPS/mailto links. Fenced code blocks have a **Copy** button and
+explicit HTTP/HTTPS/mailto links. Fenced code blocks have a **Copy code** icon and
 syntax colors for Python, JavaScript, TypeScript, JSON, and shell. **Copy message**
-copies the original Markdown of a sent or received message with text. Raw HTML
+copies the original Markdown of a sent or received message with text. Both copy
+icons show a check mark after a successful copy. Raw HTML
 is text. Images do not fetch remote resources. Tool output and evidence use text
 nodes. Artifact inspection checks normal API authorization and downloads chunks
 of at most 64 KiB. Details are collapsed and scrollable. The shell has a

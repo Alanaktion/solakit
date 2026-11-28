@@ -462,7 +462,6 @@ export function createSettings({ topics, selected, refreshRuns, selectTopic }) {
         </details>`,
       $('health')
     );
-    text($('transport-detail'), $('connection').textContent);
   }
   async function loadJobs(more = false) {
     const [result, control] = await Promise.all([
