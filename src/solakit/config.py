@@ -15,6 +15,7 @@ from solakit.records import DELEGATION_TOOLS, Origin, SchemaVersion, SessionMode
 from solakit.tools.catalog import INTEGRATIONS
 from solakit.tools.email.settings import EmailSettings
 from solakit.tools.registry import RegistryError, load_registry
+from solakit.tools.web.settings import WebFetchSettings, WebSearchSettings
 
 Count = Annotated[int, Field(ge=1, le=256)]
 Seconds = Annotated[int, Field(ge=1, le=86400)]
@@ -208,17 +209,6 @@ def letters_tools(
     if origin == Origin.SCHEDULED:
         return LETTERS_READ
     return frozenset({"letters.read"}) if origin == Origin.DELEGATED else frozenset()
-
-
-class WebSearchSettings(Value):
-    api_key_env: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")] | None = Field(
-        default=None, repr=False
-    )
-
-
-class WebFetchSettings(Value):
-    account_id: Annotated[str, Field(pattern=r"^[0-9a-fA-F]{32}$")]
-    api_token_env: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")] = Field(repr=False)
 
 
 class McpServer(Value):
@@ -454,14 +444,12 @@ class EffectiveProfile(Value):
         if self.vision and self.vision.api_key_env:
             values["vision"]["api_key_env"] = "<redacted>"
         values["memory"]["api_key_env"] = "<redacted>" if self.memory.api_key_env else None
-        values["web_search"]["api_key_env"] = "<redacted>" if self.web_search.api_key_env else None
-        if self.web_fetch:
-            values["web_fetch"]["api_token_env"] = "<redacted>"
         for integration in INTEGRATIONS:
             section = values[integration.settings_field]
             if section is not None:
                 for key in integration.redacted_settings:
-                    section[key] = "<redacted>"
+                    if section.get(key) is not None:
+                        section[key] = "<redacted>"
         for server in values["mcp_servers"].values():
             for key in ("headers", "headers_env"):
                 server[key] = dict.fromkeys(server[key], "<redacted>")
@@ -629,8 +617,6 @@ def resolve_profile(
         ("git_repositories", "git"),
         ("git_reserved", "letters"),
         ("letters", "letters"),
-        ("web_search", "web_search"),
-        ("web_fetch", "web_fetch"),
         *((item.settings_field, item.settings_field) for item in INTEGRATIONS),
         ("feeds", "feeds"),
         ("mcp_servers", "mcp_servers"),
@@ -690,10 +676,6 @@ def resolve_profile(
         tools -= CONTENT_WRITE
     tools -= LETTERS_TOOLS - letters_tools(letters, roots, origin)
     tools -= (GIT_READ | GIT_WRITE) - _git_tools(repositories, reserved, origin)
-    if not config.web_search.api_key_env:
-        tools -= {"web.search"}
-    if config.web_fetch is None:
-        tools -= {"web.fetch"}
     for integration in INTEGRATIONS:
         tools -= integration.unavailable_tools(integration.settings(config), origin)
     if not config.feeds.enabled:
@@ -793,14 +775,11 @@ def restrict_to_admission(
         admitted.blog_repository, reserved
     ):
         tools -= CONTENT_WRITE
-    if not admitted.web_search.api_key_env or current.web_search != admitted.web_search:
-        tools -= {"web.search"}
-    if admitted.web_fetch is None or current.web_fetch != admitted.web_fetch:
-        tools -= {"web.fetch"}
     integration_settings = {}
     for integration in INTEGRATIONS:
         settings = integration.admitted_settings(current, admitted)
-        integration_settings[integration.settings_field] = settings
+        if integration.withdraws_settings:
+            integration_settings[integration.settings_field] = settings
         tools -= integration.unavailable_tools(settings, admitted.origin)
     if not (admitted.feeds.enabled and current.feeds.enabled):
         tools = frozenset(name for name in tools if not name.startswith("feeds."))

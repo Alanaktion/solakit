@@ -19,7 +19,7 @@ from solakit.config import FeedSettings
 from solakit.records import FeedItem, FeedSubscription, Origin, Run, utc_now
 from solakit.storage.evidence import digest
 from solakit.storage.store import Store
-from solakit.tools.web_fetch import MAX_RESPONSE_BYTES, WebFetch
+from solakit.tools.web.fetch import MAX_RESPONSE_BYTES, WebFetch
 
 FETCH_TIMEOUT = 15
 ATOM = "{http://www.w3.org/2005/Atom}"

@@ -34,7 +34,7 @@ from solakit.storage.backup import backup, restore
 from solakit.storage.evidence import checked_json, read_artifact
 from solakit.storage.search import search
 from solakit.storage.store import Store
-from solakit.tools.web_fetch import MAX_RESPONSE_BYTES
+from solakit.tools.web.fetch import MAX_RESPONSE_BYTES
 
 FIXTURES = Path(__file__).parent / "fixtures/feeds"
 RSS = (FIXTURES / "rss.xml").read_bytes()

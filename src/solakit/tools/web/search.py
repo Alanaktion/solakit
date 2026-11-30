@@ -11,9 +11,9 @@ import httpx2
 from pydantic import Field, JsonValue, field_validator
 
 from solakit.records import ErrorCode
-from solakit.redaction import Redactor
-from solakit.sdk import ToolArguments, ToolError
+from solakit.sdk import ToolArguments, ToolError, ToolResult
 from solakit.storage.evidence import checked_json
+from solakit.tools.integration import ReadContext
 
 BRAVE_WEB_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 MAX_RESPONSE_BYTES = 512 * 1024
@@ -49,7 +49,7 @@ def _plain_text(text: str) -> str:
     return " ".join("".join(parser.parts).split())
 
 
-def _hit(row: object, redactor: Redactor) -> dict[str, JsonValue] | None:
+def _hit(row: object, redact: Callable[[str], str]) -> dict[str, JsonValue] | None:
     if not isinstance(row, dict):
         return None
     title, url, snippet = row.get("title"), row.get("url"), row.get("description")
@@ -61,7 +61,7 @@ def _hit(row: object, redactor: Redactor) -> dict[str, JsonValue] | None:
         len(url) > MAX_URL_LENGTH
         or any(char.isspace() or ord(char) <= 32 or ord(char) == 127 for char in url)
         or "\\" in url
-        or redactor.redact(url) != url
+        or redact(url) != url
     ):
         return None
     try:
@@ -74,8 +74,8 @@ def _hit(row: object, redactor: Redactor) -> dict[str, JsonValue] | None:
         ):
             return None
         url.encode()
-        title = redactor.redact(_plain_text(title))[:160]
-        snippet = redactor.redact(_plain_text(snippet or ""))[:400]
+        title = redact(_plain_text(title))[:160]
+        snippet = redact(_plain_text(snippet or ""))[:400]
         title.encode()
         snippet.encode()
     except ValueError:
@@ -83,7 +83,7 @@ def _hit(row: object, redactor: Redactor) -> dict[str, JsonValue] | None:
     return {"title": title, "url": url, "snippet": snippet} if title else None
 
 
-def _results(raw: bytes, limit: int, redactor: Redactor) -> list[JsonValue]:
+def _results(raw: bytes, limit: int, redact: Callable[[str], str]) -> list[JsonValue]:
     error = "Malformed Brave Search response"
     try:
         payload = checked_json(raw)
@@ -98,7 +98,7 @@ def _results(raw: bytes, limit: int, redactor: Redactor) -> list[JsonValue]:
         raise ToolError(error)
     results: list[JsonValue] = []
     for row in web["results"]:
-        hit = _hit(row, redactor)
+        hit = _hit(row, redact)
         if hit is not None:
             results.append(hit)
             if len(results) == limit:
@@ -107,11 +107,10 @@ def _results(raw: bytes, limit: int, redactor: Redactor) -> list[JsonValue]:
 
 
 class BraveSearch:
-    def __init__(self, redactor: Redactor) -> None:
-        self.redactor = redactor
-        self.transport: httpx2.AsyncBaseTransport | None = None
+    # Tests and probes replace the HTTP transport; production uses the default.
+    transport: httpx2.AsyncBaseTransport | None = None
 
-    async def search(self, args: WebSearch, authorize: Callable[[], str | None]) -> list[JsonValue]:
+    async def search(self, context: ReadContext, args: WebSearch) -> ToolResult:
         try:
             async with (
                 asyncio.timeout(TIMEOUT_SECONDS),
@@ -123,11 +122,12 @@ class BraveSearch:
                     transport=self.transport,
                 ) as client,
             ):
-                env = authorize()
+                # Settings are read after the client exists, immediately before I/O.
+                env = context.authority().web_search.api_key_env
                 credential = os.environ.get(env, "") if env else ""
                 if not credential.strip():
                     raise ToolError("Brave Search credential is missing", ErrorCode.CONFIGURATION)
-                self.redactor.register(credential)
+                context.register_secret(credential)
                 async with client.stream(
                     "GET",
                     BRAVE_WEB_SEARCH_URL,
@@ -155,4 +155,4 @@ class BraveSearch:
             raise ToolError("Brave Search request timed out", ErrorCode.TIMEOUT) from None
         except httpx2.HTTPError:
             raise ToolError("Brave Search provider request failed") from None
-        return _results(bytes(raw), args.limit, self.redactor)
+        return ToolResult(data=_results(bytes(raw), args.limit, context.redact))

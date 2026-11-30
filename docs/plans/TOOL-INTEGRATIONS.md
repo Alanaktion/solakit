@@ -36,6 +36,19 @@ The email tests cover account changes before login, competing reservations,
 definite rejection, lost acknowledgement, cancellation, and restored pending
 sends with email disabled and subsequently re-enabled.
 
+## Phase 2b — Web search and page fetch (implemented)
+
+`web.search` and `web.fetch` are read declarations in `src/solakit/tools/web/`,
+listed as two catalog entries because each owns its own settings table. The
+package owns the argument models, `[web_search]` and `[web_fetch]` settings, and
+availability rules. Each handler binds its HTTP client at registration, reads
+current settings through the call's authority after the client exists and before
+I/O, registers the credential and redacts provider text through the read context.
+A read without a `trim` function keeps the standard receipt truncation and
+artifact retention. Because `[web_search]` is always present, its integration
+withdraws the tool on a changed credential without clearing the admitted section.
+Admission snapshots, receipts and tool schemas are unchanged.
+
 ## Phase 3 — A second read integration
 
 Implement the planned Wikipedia lookup with the same read declaration. Bind its
@@ -48,8 +61,10 @@ another family. [Wikipedia lookup plan](NEXT-TOOLS-WIKI.md)
 
 ## Subsequent families
 
-Migrate one family per PR. Start with stateless web reads, then use the proven
-storage contract for integrations such as letters. Keep cross-tool rules for
+Migrate one family per PR. Use the proven storage contract for integrations
+such as letters. Image generation needs artifact recording and a service lifecycle
+in the effect contract first, and the `files.*` tools stay in core because shell,
+blog and SDK packs share their guarded workspace service. Keep cross-tool rules for
 delegation, origin restrictions, budgets and effect tracking in core. Give each
 family parity tests for disclosure, mid-call revocation and replay or recovery
 where applicable before deleting the old branches.

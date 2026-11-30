@@ -9,7 +9,7 @@ from test_tools import changed, opened
 
 from solakit.config import EffectiveProfile
 from solakit.records import ErrorCode, RunState, ToolReceipt, new_id
-from solakit.tools.web_fetch import MAX_RESPONSE_BYTES
+from solakit.tools.web.fetch import MAX_RESPONSE_BYTES, CloudflareMarkdown
 
 ACCOUNT = "0" * 32
 TOKEN_ENV = "TEST_CLOUDFLARE_TOKEN"
@@ -30,8 +30,12 @@ def test_web_fetch_is_disclosed_and_projected_to_the_next_model_call(
             [reply("", calls=[call("web.fetch", json.dumps({"url": URL}))]), reply("Monday.")],
         )
         assert context.tools and context.store and context.runs
-        context.tools.web_fetch.transport = httpx2.MockTransport(
-            lambda _: httpx2.Response(200, json={"success": True, "result": markdown})
+        monkeypatch.setattr(
+            CloudflareMarkdown,
+            "transport",
+            httpx2.MockTransport(
+                lambda _: httpx2.Response(200, json={"success": True, "result": markdown})
+            ),
         )
         await context.start()
         try:
@@ -78,7 +82,7 @@ def test_fetch_returns_markdown_with_standard_receipt_and_limit(
             assert h.dispatcher.redactor.redact(TOKEN) == "<redacted>"
             return httpx2.Response(200, json={"success": True, "result": markdown})
 
-        h.dispatcher.web_fetch.transport = httpx2.MockTransport(provider)
+        monkeypatch.setattr(CloudflareMarkdown, "transport", httpx2.MockTransport(provider))
         assert h.session.eligible() == {"web.fetch"} and len(h.session.schemas()) == 1
         assert h.store.admission_profile(h.step.run_id)["web_fetch"] == SETTINGS
         assert TOKEN_ENV not in json.dumps(h.profile.explain())
@@ -132,7 +136,7 @@ def test_fetch_enforces_admission_and_current_grant_before_network(
         def unexpected(request: httpx2.Request) -> httpx2.Response:
             pytest.fail(f"Unexpected request to {request.url.host}")
 
-        h.dispatcher.web_fetch.transport = httpx2.MockTransport(unexpected)
+        monkeypatch.setattr(CloudflareMarkdown, "transport", httpx2.MockTransport(unexpected))
         receipt = h.dispatch("web.fetch", url=URL)
         assert receipt.status == "denied" and receipt.effect == "none"
         assert receipt.failure and receipt.failure.code == ErrorCode.TOOL_DENIED
@@ -200,7 +204,7 @@ def test_fetch_failures_and_empty_result(
                 return httpx2.Response(200, content=response)
             return httpx2.Response(200, json=response)
 
-        h.dispatcher.web_fetch.transport = httpx2.MockTransport(provider)
+        monkeypatch.setattr(CloudflareMarkdown, "transport", httpx2.MockTransport(provider))
         receipt = h.dispatch("web.fetch", url=URL)
         assert receipt.effect == "none" and len(requests) == (response is not None)
         if code is None:
