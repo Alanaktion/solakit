@@ -5,6 +5,9 @@
 current behavior and constraints. See the [operator guides](../../README.md#documentation)
 for setup and recovery.
 
+See the [built-in integration migration](TOOL-INTEGRATIONS.md) for email reads, SMTP storage,
+and the next read integration.
+
 ## Follow-up tool plans
 
 | Plan | First tool surface |

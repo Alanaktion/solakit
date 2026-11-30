@@ -27,7 +27,7 @@ from solakit.records import (
 from solakit.sdk import Tool, ToolArguments, ToolContext, ToolError, ToolResult
 from solakit.storage.evidence import StorageError, digest
 from solakit.storage.store import Store
-from solakit.tools.builtins import TOOLS
+from solakit.tools.builtins import builtin_tools
 from solakit.tools.dispatch import MAX_ARTIFACT_BYTES, Dispatcher, Invocation, ToolSession
 from solakit.tools.files import MAX_FILE_BYTES
 from solakit.tools.registry import Registry, RegistryError, load_registry
@@ -562,7 +562,7 @@ def test_registry_errors_and_explicit_loading(
     with pytest.raises(RegistryError, match="dependency unavailable"):
         Registry().load(("missing_dependency_pack",))
     assert not Registry().tools
-    assert set(load_registry().tools) == {tool.name for tool in TOOLS}
+    assert set(load_registry().tools) == {tool.name for tool in builtin_tools()}
 
 
 @pytest.mark.parametrize("grants", [[], ["fixture.read"], ["fixture.*"]])

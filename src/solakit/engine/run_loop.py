@@ -41,6 +41,7 @@ from solakit.sdk import ToolError
 from solakit.storage.evidence import StorageError, canonical, digest
 from solakit.storage.store import Store
 from solakit.storage.uploads import Uploads
+from solakit.tools.builtins import INTEGRATIONS
 from solakit.tools.dispatch import WORKER_TOOLS, Dispatcher, receipt_content
 from solakit.tools.images import MAX_IMAGE_BYTES
 
@@ -75,12 +76,10 @@ def named_tools(text: str, names: Sequence[str]) -> set[str]:
 def requested_tools(text: str, names: Sequence[str]) -> set[str]:
     # shortcut: English imperative matching is conservative; expand only with evaluated cases.
     text = re.sub(r"\b(?:do not|don't|never)\b[^.;\n]*", "", text, flags=re.I)
+    explicit_only = {name for integration in INTEGRATIONS for name in integration.explicit_names}
+    masked = explicit_only | {"feeds.list", "feeds.items", "feeds.propose", "feeds.acknowledge"}
     file_text = re.sub(
-        r"\b(?:feeds\.(?:list|items|propose|acknowledge)|email\.(?:search|read|send|reply))"
-        r"\b(?!\.[\w-])",
-        "",
-        text,
-        flags=re.I,
+        rf"\b(?:{'|'.join(map(re.escape, sorted(masked)))})\b(?!\.[\w-])", "", text, flags=re.I
     )
     file_target = bool(
         re.search(
@@ -106,9 +105,14 @@ def requested_tools(text: str, names: Sequence[str]) -> set[str]:
     text = re.sub(r'```.*?```|"[^"]*"|“[^”]*”', "", text, flags=re.S).strip()
     file_command = re.match(prefix + r"(copy|rename|move|mkdir)\b", text)
     if not web_page and not file_command and not re.match(prefix + rf"(?:{_ACTIONS})\b", text):
-        if re.match(prefix + r"(?:find|send|reply)\b", text):
-            return named_tools(text, [name for name in names if name.startswith("email.")])
-        return set()
+        request = re.match(prefix + r"(\w+)\b", text)
+        candidates = {
+            name
+            for integration in INTEGRATIONS
+            if request and request[1] in integration.request_verbs
+            for name in integration.explicit_names
+        }
+        return named_tools(text, [name for name in names if name in candidates])
     if re.match(prefix + r"show\b.*\b(?:how to|example|meaning)\b", text):
         return set()
     actions = set(re.findall(rf"\b(?:{_ACTIONS})\b", text))
@@ -163,7 +167,7 @@ def requested_tools(text: str, names: Sequence[str]) -> set[str]:
             or bool(re.search(r"\b(?:blogs?|posts?)\b", text))
         )
         and (not name.startswith("mcp.") or name in explicit or bool(re.search(r"\bmcp\b", text)))
-        and (not name.startswith("email.") or name in explicit)
+        and (name not in explicit_only or name in explicit)
         and (
             not name.startswith("feeds.")
             or name in explicit

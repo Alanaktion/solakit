@@ -29,9 +29,9 @@ from solakit.sdk import ToolArguments, ToolContext, ToolError, ToolResult
 from solakit.storage.evidence import CorruptionError, StorageError, canonical, digest, read_artifact
 from solakit.storage.search import search
 from solakit.storage.store import Store
-from solakit.tools.email import EmailService
 from solakit.tools.feeds import AcknowledgeFeedItems, ListFeedItems, ListFeeds, ProposeFeed
 from solakit.tools.files import GuardedFiles
+from solakit.tools.integration import ReadContext, ReadTool
 from solakit.tools.mcp import McpCall, McpClient, McpList
 from solakit.tools.registry import Registry
 from solakit.tools.web_fetch import CloudflareMarkdown, WebFetch
@@ -100,7 +100,6 @@ class Dispatcher:
         self.redactor = redactor or Redactor()
         self.web_search = BraveSearch(self.redactor)
         self.web_fetch = CloudflareMarkdown(self.redactor)
-        self.email = EmailService()
         self.mcp = McpClient()
         self.memory: MemoryService | None = None
         self.jobs: JobService | None = None
@@ -268,25 +267,28 @@ class ToolSession:
                 raise ToolError("Tool arguments exceed 64 KiB", ErrorCode.INVALID_INPUT)
             tool = registry.tools[call.name]
             args = tool.arguments.model_validate_json(arguments)
-            context = ToolContext(
-                call.session_id,
-                call.run_id,
-                profile.origin,
-                profile.mode,
-                GuardedFiles(
-                    invocation.authority,
-                    self.dispatcher.protected,
-                    invocation.begin_effect,
-                    invocation.confirm_effect,
-                    invocation.record_artifact,
-                ),
-                invocation,
-                invocation.begin_effect,
-                invocation.confirm_effect,
-            )
             remaining = profile.budgets.active_seconds - (time.monotonic() - self.started)
             async with asyncio.timeout(min(profile.budgets.tool_timeout_seconds, remaining)):
-                outcome = await tool.handler(context, args)
+                if isinstance(tool, ReadTool):
+                    outcome = await tool.handler(invocation.read_context(), args)
+                else:
+                    context = ToolContext(
+                        call.session_id,
+                        call.run_id,
+                        profile.origin,
+                        profile.mode,
+                        GuardedFiles(
+                            invocation.authority,
+                            self.dispatcher.protected,
+                            invocation.begin_effect,
+                            invocation.confirm_effect,
+                            invocation.record_artifact,
+                        ),
+                        invocation,
+                        invocation.begin_effect,
+                        invocation.confirm_effect,
+                    )
+                    outcome = await tool.handler(context, args)
             if not isinstance(outcome, ToolResult):
                 raise ToolError("Tool did not return ToolResult")
             if invocation.effect == "uncertain":
@@ -321,6 +323,18 @@ class ToolSession:
                     if invocation.redacted_result
                     else self.dispatcher.redactor.value(outcome.data)
                 )
+                if isinstance(tool, ReadTool):
+                    cap = invocation.authority().budgets.tool_result_bytes
+
+                    def fits() -> bool:
+                        return invocation.structured_result_size(safe) <= cap
+
+                    if tool.trim is not None:
+                        tool.trim(safe, fits)
+                    if not fits():
+                        raise ToolError(
+                            "Read result exceeds the tool budget", ErrorCode.BUDGET_EXCEEDED
+                        )
                 raw = canonical(safe).decode() if not isinstance(safe, str) else safe
                 encoded = raw.encode("utf-8")
                 result_bytes, result_sha256 = len(encoded), digest(encoded)
@@ -444,6 +458,9 @@ class Invocation:
         self.closed = False
         self.artifact: Artifact | None = None
         self.redacted_result = False
+
+    def read_context(self) -> ReadContext:
+        return ReadContext(self.authority, self.dispatcher.redactor.register)
 
     def authority(self, service: str = "") -> EffectiveProfile:
         if self.closed:

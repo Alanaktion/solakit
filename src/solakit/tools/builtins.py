@@ -7,9 +7,10 @@ from pydantic import Field
 
 from solakit.records import RecordID
 from solakit.sdk import Origin, Tool, ToolArguments, ToolContext, ToolError, ToolResult
-from solakit.tools.email import EMAIL_TOOLS
+from solakit.tools.email import EMAIL
 from solakit.tools.feeds import FEED_TOOLS
 from solakit.tools.git import GitDiff, GitPublish, GitTarget, run_git
+from solakit.tools.integration import RegisteredTool
 from solakit.tools.letters import Inbox, ReadLetter, ReplyLetter, SendLetter, run_letters
 from solakit.tools.mcp import McpCall, McpList
 from solakit.tools.shell import ShellExec, execute_shell
@@ -298,7 +299,6 @@ def job_tool[A: ToolArguments](action: str, description: str, arguments: type[A]
 
 
 TOOLS = (
-    *EMAIL_TOOLS,
     *FEED_TOOLS,
     Tool(
         "delegate.run",
@@ -579,3 +579,10 @@ TOOLS = (
         JobPauseAll,
     ),
 )
+
+
+INTEGRATIONS = (EMAIL,)
+
+
+def builtin_tools() -> tuple[RegisteredTool, ...]:
+    return (*TOOLS, *(tool for integration in INTEGRATIONS for tool in integration.tools()))

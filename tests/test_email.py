@@ -5,7 +5,7 @@ import shutil
 import socketserver
 import ssl
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from email import policy
 from email.parser import BytesParser
@@ -16,11 +16,13 @@ from typing import Any
 import pytest
 from test_tools import Harness, changed, opened
 
+from solakit.adapters.email import MailTransport
 from solakit.config import OperatorConfig, resolve_profile
 from solakit.engine.run_loop import render_receipt
 from solakit.records import ErrorCode, ModelStep, Origin, RunState, ToolReceipt, new_id
 from solakit.storage.backup import backup, restore
 from solakit.storage.store import Store
+from solakit.tools.email.reads import EmailReader
 
 LOGIN = "sola@example.test"
 REPLY_TO = "operator@example.test"
@@ -215,9 +217,14 @@ def server(tls: ssl.SSLContext, handler: Any) -> Iterator[int]:
 @pytest.fixture
 def mail(
     tls: tuple[ssl.SSLContext, ssl.SSLContext], monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[MailFixture, dict[str, Any], ssl.SSLContext]]:
+) -> Iterator[tuple[MailFixture, dict[str, Any]]]:
     fixture = MailFixture()
     server_tls, client_tls = tls
+
+    async def trusted_tls(_reader: EmailReader) -> ssl.SSLContext:
+        return client_tls
+
+    monkeypatch.setattr(EmailReader, "tls_context", trusted_tls)
     monkeypatch.setenv(KEY_ENV, PASSWORD)
     with server(server_tls, fixture.imap) as imap, server(server_tls, fixture.smtp) as smtp:
         yield (
@@ -230,7 +237,6 @@ def mail(
                 "password_env": KEY_ENV,
                 "smtp": {"host": "localhost", "port": smtp, "recipients": [REPLY_TO]},
             },
-            client_tls,
         )
 
 
@@ -271,12 +277,11 @@ def new_run(h: Harness) -> None:
 
 
 def test_read_only_literal_search_mime_and_stale_ids(
-    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any], ssl.SSLContext]
+    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any]]
 ) -> None:
-    fixture, settings, tls = mail
+    fixture, settings = mail
     fixture.body = f"Hello café {PASSWORD}\r\n".encode()
     with opened(tmp_path, email=settings) as h:
-        h.dispatcher.email.tls = tls
         query = 'café " OR ALL \\'
         found = result(h.dispatch("email.search", query=query, unread_only=True))
         assert found["has_more"] and len(found["messages"]) == 10
@@ -321,9 +326,9 @@ def test_read_only_literal_search_mime_and_stale_ids(
 
 
 def test_email_eligibility_and_reply(
-    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any], ssl.SSLContext]
+    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any]]
 ) -> None:
-    fixture, settings, tls = mail
+    fixture, settings = mail
     defaults = {"tools": ["email.*"], "workspace_roots": [str(tmp_path)]}
     config = {"model": {"pin": "fixture"}, "defaults": defaults}
     readonly = OperatorConfig.model_validate(config | {"email": settings | {"smtp": None}})
@@ -331,7 +336,6 @@ def test_email_eligibility_and_reply(
     enabled = OperatorConfig.model_validate(config | {"email": settings})
     assert resolve_profile(enabled, origin=Origin.SCHEDULED).tools == {"email.search", "email.read"}
     with opened(tmp_path, email=settings) as h:
-        h.dispatcher.email.tls = tls
         id = latest(h)
         denied = h.dispatch("email.send", to="other@example.test", subject="a", body="b")
         assert denied.status == "denied" and not fixture.smtp_commands
@@ -365,6 +369,34 @@ def test_email_eligibility_and_reply(
         assert len(fixture.imap_commands) == calls
 
 
+@pytest.mark.parametrize("name", ["email.search", "email.read"])
+def test_account_change_during_resolution_denies_login(
+    tmp_path: Path,
+    mail: tuple[MailFixture, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    fixture, settings = mail
+    with opened(tmp_path, email=settings) as h:
+        args = {"id": latest(h)} if name == "email.read" else {}
+        assert h.profile.email is not None
+        other = h.profile.email.model_copy(update={"username": "another@example.test"})
+        resolve = MailTransport.resolve
+
+        async def switch_account(transport: MailTransport) -> Callable[[], ssl.SSLSocket]:
+            connect = await resolve(transport)
+            h.dispatcher.current = lambda admitted: changed(admitted, email=other)
+            return connect
+
+        monkeypatch.setattr(MailTransport, "resolve", switch_account)
+        commands = list(fixture.imap_commands)
+        receipt = h.dispatch(name, **args)
+        assert receipt.status == "denied"
+        assert receipt.failure and receipt.failure.code == ErrorCode.TOOL_DENIED
+        assert fixture.imap_commands == commands
+        assert name not in h.session.eligible()
+
+
 SEND = {"to": REPLY_TO, "subject": "submission fixture", "body": "test body"}
 
 
@@ -374,15 +406,14 @@ SEND = {"to": REPLY_TO, "subject": "submission fixture", "body": "test body"}
 )
 def test_definite_smtp_rejection_can_retry(
     tmp_path: Path,
-    mail: tuple[MailFixture, dict[str, Any], ssl.SSLContext],
+    mail: tuple[MailFixture, dict[str, Any]],
     outcome: str,
     diagnostic: str,
     messages: int,
 ) -> None:
-    fixture, settings, tls = mail
+    fixture, settings = mail
     fixture.smtp_result = outcome
     with opened(tmp_path, email=settings) as h:
-        h.dispatcher.email.tls = tls
         rejected = h.dispatch("email.send", **SEND)
         assert rejected.status == "failed" and rejected.effect == "none"
         assert rejected.failure and diagnostic in rejected.failure.message
@@ -394,12 +425,11 @@ def test_definite_smtp_rejection_can_retry(
 
 
 def test_lost_acknowledgement_blocks_after_restart(
-    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any], ssl.SSLContext]
+    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any]]
 ) -> None:
-    fixture, settings, tls = mail
+    fixture, settings = mail
     fixture.smtp_result = "lost"
     with opened(tmp_path, email=settings) as h:
-        h.dispatcher.email.tls = tls
         first = h.dispatch("email.send", **SEND)
         assert first.status == first.effect == "uncertain"
         assert first.failure and first.failure.code == ErrorCode.EFFECT_UNCERTAIN
@@ -433,12 +463,11 @@ def test_lost_acknowledgement_blocks_after_restart(
 
 
 def test_cancellation_closes_and_preserves_pending(
-    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any], ssl.SSLContext]
+    tmp_path: Path, mail: tuple[MailFixture, dict[str, Any]]
 ) -> None:
-    fixture, settings, tls = mail
+    fixture, settings = mail
     fixture.smtp_result = "stall"
     with opened(tmp_path, email=settings) as h:
-        h.dispatcher.email.tls = tls
 
         async def cancel() -> None:
             task = asyncio.create_task(h.session.dispatch(h.call("email.send", **SEND)))
