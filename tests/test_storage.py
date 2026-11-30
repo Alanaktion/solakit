@@ -145,6 +145,47 @@ def test_session_title_search_survives_restart(tmp_path: Path) -> None:
         assert store.list_sessions(q="renamed")[0].id == sessions[0].id
 
 
+def test_session_search_matches_public_conversation_text(tmp_path: Path) -> None:
+    with opened(tmp_path / "data") as store:
+        session = store.create_session(title="Planning")
+        store.create_session(title="Other")
+        run = store.admit(
+            session.id, request_id=new_id(), content="Visit the Straße museum", profile="default"
+        )
+        store.transition_run(run.id, RunState.RUNNING)
+        fields: dict[str, Any] = dict(
+            origin=Origin.INTERACTIVE, session_id=session.id, run_id=run.id
+        )
+        model = ModelStep(**fields, index=1, model="fixture")
+        store.append(model)
+        call = ToolCall(
+            **fields,
+            model_step_id=model.id,
+            provider_tool_call_id="provider",
+            name="fixture",
+            arguments={},
+        )
+        store.append(call)
+        store.append(
+            Message(**fields, role="tool", content="hidden tool output", tool_call_id=call.id)
+        )
+        assert store.list_sessions(q="STRASSE MUSEUM") == [session]
+        assert store.list_sessions(q="hidden tool") == []
+        catalog, _ = store.session_catalog(
+            after=None,
+            limit=10,
+            archived=None,
+            q="museum",
+            profile=None,
+            mode=None,
+            created_from=None,
+            created_before=None,
+            activity_from=None,
+            activity_before=None,
+        )
+        assert [item.id for item, _ in catalog] == [session.id]
+
+
 def test_bulk_archive_is_atomic_idempotent_and_durable(tmp_path: Path) -> None:
     root = tmp_path / "data"
     with opened(root) as store:

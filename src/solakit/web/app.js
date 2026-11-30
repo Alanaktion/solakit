@@ -58,7 +58,7 @@ export class SolaApp extends SolaElement {
             <input
               id="topic-search"
               type="search"
-              aria-label="Search topics by title"
+              aria-label="Search topics by title or conversation text"
               placeholder="Search topics…"
               maxlength="256"
               @input=${action(() => loadTopics())}

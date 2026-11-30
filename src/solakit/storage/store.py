@@ -163,6 +163,27 @@ LOCAL_RUN = (
     f"run_id NOT IN (SELECT substr(source,{len(TRANSFER_RUN) + 1}) FROM imports "
     f"WHERE source GLOB '{TRANSFER_RUN}*')"
 )
+# Background inputs and tools stay private; only a delivered reply is part of the conversation.
+PUBLIC_MESSAGE = (
+    "(json_extract(entities.body,'$.origin') NOT IN ('scheduled','proactive') "
+    "OR (json_extract(entities.body,'$.role')='assistant' AND EXISTS ("
+    "SELECT 1 FROM entities AS delivery WHERE delivery.kind='delivery' "
+    "AND json_extract(delivery.body,'$.message_id')=entities.id "
+    "AND json_extract(delivery.body,'$.state')='delivered')))"
+)
+
+
+def topic_match(session: str) -> str:
+    """SQL matching :q against a session row's title or its public conversation text."""
+    # shortcut: scans message text per query; index it when topic search gets slow.
+    return (
+        f"(instr(casefold(json_extract({session}.body,'$.title')),:q)>0 OR EXISTS ("
+        "SELECT 1 FROM entities WHERE entities.kind='message' "
+        f"AND entities.session_id={session}.id "
+        "AND json_extract(entities.body,'$.role')!='tool' "
+        f"AND {PUBLIC_MESSAGE} "
+        "AND instr(casefold(json_extract(entities.body,'$.content')),:q)>0))"
+    )
 
 
 def valid_id(value: str) -> str:
@@ -975,21 +996,23 @@ class Store:
             valid_id(after[1])
             after = (TIME_ADAPTER.validate_json(canonical(after[0])).isoformat(), after[1])
         # Metadata lives in state.db; JSON fields are indexed by the page's stable creation key.
+        after_at, after_id = after or ("", "")
         rows = self.db.execute(
-            "SELECT id FROM entities WHERE kind='session' AND (created_at,id)>(?,?) "
-            "AND json_extract(body,'$.archived')=? "
-            "AND (? OR json_extract(body,'$.mode')!='ephemeral') "
-            "AND (? IS NULL OR json_extract(body,'$.pinned')=?) "
-            "AND instr(casefold(json_extract(body,'$.title')),?)>0 ORDER BY created_at,id LIMIT ?",
-            (
-                *(after or ("", "")),
-                archived,
-                include_ephemeral,
-                pinned,
-                pinned,
-                q.strip().casefold(),
-                limit,
-            ),
+            "SELECT s.id FROM entities s WHERE s.kind='session' "
+            "AND (s.created_at,s.id)>(:after_at,:after_id) "
+            "AND json_extract(s.body,'$.archived')=:archived "
+            "AND (:ephemeral OR json_extract(s.body,'$.mode')!='ephemeral') "
+            "AND (:pinned IS NULL OR json_extract(s.body,'$.pinned')=:pinned) "
+            f"AND {topic_match('s')} ORDER BY s.created_at,s.id LIMIT :limit",
+            {
+                "after_at": after_at,
+                "after_id": after_id,
+                "archived": archived,
+                "ephemeral": include_ephemeral,
+                "pinned": pinned,
+                "q": q.strip().casefold(),
+                "limit": limit,
+            },
         ).fetchall()
         return [self.session(row[0]) for row in rows]
 
@@ -1010,12 +1033,12 @@ class Store:
         page_limit(limit)
         conditions = [
             "s.kind='session'",
-            "instr(casefold(json_extract(s.body,'$.title')),:title)>0",
+            topic_match("s"),
             "(:archived IS NULL OR json_extract(s.body,'$.archived')=:archived)",
             "(:mode IS NULL OR json_extract(s.body,'$.mode')=:mode)",
         ]
         params: dict[str, str | int | None] = {
-            "title": q.strip().casefold(),
+            "q": q.strip().casefold(),
             "archived": archived,
             "mode": mode,
             "limit": limit + 1,
@@ -1503,12 +1526,7 @@ class Store:
         rows = self.db.execute(
             "SELECT * FROM entities WHERE kind=? AND session_id=? AND sequence>? "
             "AND (? IS NULL OR ?=0 OR sequence<?) "
-            "AND (kind!='message' OR json_extract(body,'$.origin') "
-            "NOT IN ('scheduled','proactive') "
-            "OR (json_extract(body,'$.role')='assistant' AND EXISTS ("
-            "SELECT 1 FROM entities AS delivery WHERE delivery.kind='delivery' "
-            "AND json_extract(delivery.body,'$.message_id')=entities.id "
-            "AND json_extract(delivery.body,'$.state')='delivered'))) "
+            f"AND (kind!='message' OR {PUBLIC_MESSAGE}) "
             f"ORDER BY sequence {direction},id LIMIT ?",
             (kind, session_id, after, before, before, before, limit),
         )

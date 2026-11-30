@@ -126,7 +126,7 @@ means unavailable service/state.
 
 | Resource | Operations and behavior |
 | --- | --- |
-| `/sessions` | POST creates shared/isolated/ephemeral topic, title <=256 characters; GET pages stable creation order, optional `q` title and `pinned` filters |
+| `/sessions` | POST creates shared/isolated/ephemeral topic, title <=256 characters; GET pages stable creation order, optional `q` (title or conversation text) and `pinned` filters |
 | `/sessions/catalog` | GET operator topic catalog with filters and newest-first creation cursor |
 | `/sessions/catalog/profiles` | GET `{ "items": [name, ...] }` with sorted configured and recorded profile names |
 | `/sessions/{id}` | GET; PATCH title/archived/pinned; mode stays frozen |

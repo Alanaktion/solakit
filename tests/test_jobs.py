@@ -287,6 +287,10 @@ def test_one_shot_claim_edit_manual_tombstone_restart_and_search(profile: Effect
                 )
             )
             assert [m.id for _, m in app.store.messages(messages[0].session_id)] == [messages[0].id]
+            assert app.store.list_sessions(q="private compaction", include_ephemeral=True) == []
+            assert [s.id for s in app.store.list_sessions(q="attributed message")] == [
+                messages[0].session_id
+            ]
             app.jobs.update(saved.id, task="Edited consumed task")
             await app.jobs.tick()
             assert len(requests) == 1 and app.store.job(saved.id).consumed

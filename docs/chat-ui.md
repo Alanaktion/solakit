@@ -111,10 +111,12 @@ appears in a tinted **Context summary** card, with a result launcher for
 the compaction record. The original turns remain in the conversation. Topic
 details can rename, pin or archive a topic. Open them with the sliders button
 in the conversation header, next to the connection indicator.
-Use **Search topics** above the topic list to find a title/name by a partial,
-case-insensitive match, including topics beyond the first page. Pinned topics
-always appear first, including pins beyond the first page and pins whose titles
-do not match the search. Pins follow the Archived topics filter. **More topics**
+Use **Search topics** above the topic list to find topics by a partial,
+case-insensitive match on the title or on your messages and the replies (tool
+output and private background inputs are not searched), including topics beyond
+the first page. Pinned topics
+always appear first, including pins beyond the first page and pins that do not
+match the search. Pins follow the Archived topics filter. **More topics**
 continues the filtered results. Clearing the field restores the list; searching
 keeps the current conversation and draft open. A message explains an empty result.
 The Archived topics checkbox searches/lists archived topics instead of active ones.
@@ -127,7 +129,7 @@ to return to the conversation, or use **Close topics** or Escape to dismiss the
 drawer.
 
 Use **Manage topics** to browse across active and archived topics. Filters combine
-title, profile, memory mode, status, creation date and last activity. A profile
+title or conversation text, profile, memory mode, status, creation date and last activity. A profile
 matches any run that used it, including profiles removed from configuration.
 Last activity uses the most recent run submission and falls back to the creation
 date for topics without runs. Both date ranges include their end dates in your

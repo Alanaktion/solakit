@@ -296,7 +296,7 @@ export class SolaTopicManager extends SolaElement {
           <fieldset class="manager-filters" ?disabled=${locked}>
             <legend class="sr-only">Filter topics</legend>
             <div class="manager-filter-options">
-              <label>Title <input type="search" name="q" maxlength="256" autofocus
+              <label>Title or text <input type="search" name="q" maxlength="256" autofocus
                 @input=${this.applyFilters} @change=${(event) => event.stopPropagation()} /></label>
               <label>Profile
                 <select name="profile" aria-describedby="topic-profile-hint">
