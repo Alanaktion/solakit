@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import JsonValue, ValidationError
 
-from solakit.config import ConfigError, EffectiveProfile, WebFetchSettings, restrict_to_admission
+from solakit.config import ConfigError, EffectiveProfile, restrict_to_admission
 from solakit.records import (
     DELEGATION_TOOLS,
     Artifact,
@@ -34,8 +34,6 @@ from solakit.tools.files import GuardedFiles
 from solakit.tools.integration import EffectContext, EffectTool, ReadContext, ReadTool
 from solakit.tools.mcp import McpCall, McpClient, McpList
 from solakit.tools.registry import Registry
-from solakit.tools.web_fetch import CloudflareMarkdown, WebFetch
-from solakit.tools.web_search import BraveSearch, WebSearch
 
 if TYPE_CHECKING:
     from solakit.adapters.memory import MemoryService
@@ -98,8 +96,6 @@ class Dispatcher:
     ) -> None:
         self.store, self.registry, self.current = store, registry, current
         self.redactor = redactor or Redactor()
-        self.web_search = BraveSearch(self.redactor)
-        self.web_fetch = CloudflareMarkdown(self.redactor)
         self.mcp = McpClient()
         self.memory: MemoryService | None = None
         self.jobs: JobService | None = None
@@ -327,7 +323,10 @@ class ToolSession:
                     if invocation.redacted_result
                     else self.dispatcher.redactor.value(outcome.data)
                 )
-                if isinstance(tool, (ReadTool, EffectTool)):
+                # Structured results must fit; other reads truncate into a retained artifact.
+                if isinstance(tool, EffectTool) or (
+                    isinstance(tool, ReadTool) and tool.trim is not None
+                ):
                     cap = invocation.authority().budgets.tool_result_bytes
 
                     def fits() -> bool:
@@ -462,7 +461,9 @@ class Invocation:
         self.redacted_result = False
 
     def read_context(self) -> ReadContext:
-        return ReadContext(self.authority, self.dispatcher.redactor.register)
+        return ReadContext(
+            self.authority, self.dispatcher.redactor.register, self.dispatcher.redactor.redact
+        )
 
     def effect_context(self) -> EffectContext:
         def check_effect() -> None:
@@ -487,6 +488,7 @@ class Invocation:
         return EffectContext(
             self.authority,
             self.dispatcher.redactor.register,
+            self.dispatcher.redactor.redact,
             self.call,
             check_effect,
             self.begin_effect,
@@ -566,28 +568,6 @@ class Invocation:
         self.authority("effect")
         self.dispatcher.redactor.register(*credentials)
         self.effect = "uncertain"
-
-    def _authorize_web_search(self) -> str | None:
-        profile = self.authority()
-        if self.call.name != "web.search":
-            raise ToolError("Web search requires its named tool", ErrorCode.TOOL_DENIED)
-        return profile.web_search.api_key_env
-
-    async def search_web(self, args: WebSearch) -> ToolResult:
-        return ToolResult(
-            data=await self.dispatcher.web_search.search(args, self._authorize_web_search)
-        )
-
-    def _authorize_web_fetch(self) -> WebFetchSettings:
-        profile = self.authority()
-        if self.call.name != "web.fetch" or profile.web_fetch is None:
-            raise ToolError("Web fetching requires its named tool", ErrorCode.TOOL_DENIED)
-        return profile.web_fetch
-
-    async def fetch_web(self, args: WebFetch) -> ToolResult:
-        return ToolResult(
-            data=await self.dispatcher.web_fetch.fetch(args, self._authorize_web_fetch)
-        )
 
     async def mcp(self, args: McpList | McpCall) -> ToolResult:
         server = self.authority().mcp_servers.get(args.server)

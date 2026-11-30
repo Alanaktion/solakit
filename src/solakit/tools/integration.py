@@ -20,6 +20,7 @@ class ReadContext:
 
     authority: Callable[[], EffectiveProfile]
     register_secret: Callable[[str], None]
+    redact: Callable[[str], str]
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,8 @@ class ReadTool[A: ToolArguments]:
     description: str
     arguments: type[A]
     handler: Callable[[ReadContext, A], Awaitable[ToolResult]]
-    # Trim the redacted value in place until it fits the serialized receipt.
+    # Trim the redacted value in place until it fits the serialized receipt. Without it,
+    # an oversized result is truncated and retained as an artifact like other tools.
     trim: Callable[[JsonValue, Callable[[], bool]], None] | None = None
     consequential: ClassVar[bool] = False
     origins: frozenset[Origin] = frozenset(Origin)
@@ -87,6 +89,8 @@ class Integration[S]:
     settings: Callable[[OperatorConfig | EffectiveProfile], S | None]
     unavailable_tools: Callable[[S | None, Origin], frozenset[str]]
     redacted_settings: tuple[str, ...] = ()
+    # Clear the admitted settings section when current settings differ from admission.
+    withdraws_settings: bool = True
     storage: IntegrationStorage | None = None
 
     def admitted_settings(self, current: EffectiveProfile, admitted: EffectiveProfile) -> S | None:

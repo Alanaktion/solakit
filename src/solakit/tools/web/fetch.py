@@ -4,21 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable
 from ipaddress import ip_address
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import Field, HttpUrl, field_validator
 
 from solakit.records import ErrorCode
-from solakit.redaction import Redactor
-from solakit.sdk import ToolArguments, ToolError
+from solakit.sdk import ToolArguments, ToolError, ToolResult
 from solakit.storage.evidence import checked_json
-
-if TYPE_CHECKING:
-    from solakit.config import WebFetchSettings
+from solakit.tools.integration import ReadContext
 
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -56,11 +52,10 @@ class WebFetch(ToolArguments):
 
 
 class CloudflareMarkdown:
-    def __init__(self, redactor: Redactor) -> None:
-        self.redactor = redactor
-        self.transport: httpx2.AsyncBaseTransport | None = None
+    # Tests and probes replace the HTTP transport; production uses the default.
+    transport: httpx2.AsyncBaseTransport | None = None
 
-    async def fetch(self, args: WebFetch, authorize: Callable[[], WebFetchSettings]) -> str:
+    async def fetch(self, context: ReadContext, args: WebFetch) -> ToolResult:
         try:
             async with (
                 asyncio.timeout(TIMEOUT_SECONDS),
@@ -71,12 +66,17 @@ class CloudflareMarkdown:
                     transport=self.transport,
                 ) as client,
             ):
-                settings = authorize()
+                # Settings are read after the client exists, immediately before I/O.
+                settings = context.authority().web_fetch
+                if settings is None:
+                    raise ToolError(
+                        "Web fetching is outside current authority", ErrorCode.TOOL_DENIED
+                    )
                 token = os.environ.get(settings.api_token_env, "")
                 if not token.strip():
                     raise ToolError("Cloudflare API token is missing", ErrorCode.CONFIGURATION)
-                self.redactor.register(token)
-                if self.redactor.redact(args.url) != args.url:
+                context.register_secret(token)
+                if context.redact(args.url) != args.url:
                     raise ToolError("Page URL contains a credential", ErrorCode.INVALID_INPUT)
                 async with client.stream(
                     "POST",
@@ -107,7 +107,7 @@ class CloudflareMarkdown:
             raise ToolError("Cloudflare Browser Run request timed out", ErrorCode.TIMEOUT) from None
         except httpx2.HTTPError:
             raise ToolError("Cloudflare Browser Run request failed") from None
-        return _markdown(bytes(raw))
+        return ToolResult(data=_markdown(bytes(raw)))
 
 
 def _markdown(raw: bytes) -> str:

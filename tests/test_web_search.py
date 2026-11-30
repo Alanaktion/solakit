@@ -5,9 +5,15 @@ import httpx2
 import pytest
 from test_tools import changed, opened
 
-from solakit.config import EffectiveProfile, WebSearchSettings
+from solakit.config import EffectiveProfile
 from solakit.records import ErrorCode, ToolCall, ToolReceipt
-from solakit.tools.web_search import BRAVE_WEB_SEARCH_URL, MAX_RESPONSE_BYTES, MAX_URL_LENGTH
+from solakit.tools.web.search import (
+    BRAVE_WEB_SEARCH_URL,
+    MAX_RESPONSE_BYTES,
+    MAX_URL_LENGTH,
+    BraveSearch,
+)
+from solakit.tools.web.settings import WebSearchSettings
 
 KEY_ENV = "TEST_SOLA_BRAVE_API_KEY"
 TOKEN = "synthetic-search-credential"
@@ -60,7 +66,7 @@ def test_search_encodes_query_and_keeps_order_in_evidence(
                 },
             )
 
-        h.dispatcher.web_search.transport = httpx2.MockTransport(provider)
+        monkeypatch.setattr(BraveSearch, "transport", httpx2.MockTransport(provider))
         assert h.session.eligible() == {"web.search"}
         assert len(h.session.schemas()) == 1
         assert h.store.admission_profile(h.step.run_id)["web_search"] == {"api_key_env": KEY_ENV}
@@ -116,7 +122,7 @@ def test_search_denied_before_network(
         def unexpected(request: httpx2.Request) -> httpx2.Response:
             pytest.fail(f"Unexpected outbound request to {request.url.host}")
 
-        h.dispatcher.web_search.transport = httpx2.MockTransport(unexpected)
+        monkeypatch.setattr(BraveSearch, "transport", httpx2.MockTransport(unexpected))
         receipt = h.dispatch("web.search", query="public search terms")
         assert receipt.status == "denied" and receipt.effect == "none"
         assert receipt.failure and receipt.failure.code == ErrorCode.TOOL_DENIED
@@ -169,7 +175,7 @@ def test_search_empty_and_failure_receipts(
                 return httpx2.Response(200, content=response)
             return httpx2.Response(200, json=response)
 
-        h.dispatcher.web_search.transport = httpx2.MockTransport(provider)
+        monkeypatch.setattr(BraveSearch, "transport", httpx2.MockTransport(provider))
         receipt = h.dispatch("web.search", query="public search terms", limit=1)
         assert len(requests) == (response is not None)
         assert receipt.effect == "none"

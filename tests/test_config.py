@@ -91,6 +91,26 @@ def test_agent_name_default_and_configured(tmp_path: Path) -> None:
     assert EffectiveProfile.model_validate(historical).agent_name == "Sola"
 
 
+def test_explain_redacts_only_configured_web_credentials(tmp_path: Path) -> None:
+    path = write_config(tmp_path)
+    values = resolve_profile(load_config(path), base=tmp_path).explain()["values"]
+    assert isinstance(values, dict)
+    assert values["web_search"] == {"api_key_env": None} and values["web_fetch"] is None
+    path.write_text(
+        path.read_text()
+        + '\n[web_search]\napi_key_env = "BRAVE_KEY"\n'
+        + '\n[web_fetch]\naccount_id = "'
+        + "a" * 32
+        + '"\napi_token_env = "CF_TOKEN"\n'
+    )
+    profile = resolve_profile(load_config(path), base=tmp_path)
+    values = profile.explain()["values"]
+    assert isinstance(values, dict)
+    assert values["web_search"] == {"api_key_env": "<redacted>"}
+    assert values["web_fetch"] == {"account_id": "a" * 32, "api_token_env": "<redacted>"}
+    assert dict(profile.sources)["web_fetch"] == "web_fetch"
+
+
 @pytest.mark.parametrize("value", ['""', '"   "', "42", '"' + "x" * 129 + '"'])
 def test_invalid_agent_name(tmp_path: Path, value: str) -> None:
     path = tmp_path / "config.toml"
