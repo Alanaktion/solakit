@@ -1,31 +1,11 @@
 """Explicit built-in registration for the email integration."""
 
-import asyncio
-
-from solakit.adapters.email import TOTAL_TIMEOUT
-from solakit.records import ErrorCode, Origin
-from solakit.sdk import Tool, ToolContext, ToolError, ToolResult
+from solakit.records import Origin
 from solakit.tools.email.reads import EmailReader, ReadEmail, SearchEmail, trim_body, trim_search
+from solakit.tools.email.repository import EmailRepository
 from solakit.tools.email.settings import EMAIL_READ, EMAIL_WRITE, EmailSettings, unavailable_tools
 from solakit.tools.email.writes import EmailSender, ReplyEmail, SendEmail
-from solakit.tools.integration import Integration, ReadTool, RegisteredTool
-
-
-def write_tool[A: (SendEmail, ReplyEmail)](
-    name: str, description: str, arguments: type[A], service: EmailSender
-) -> Tool[A]:
-    async def run(context: ToolContext, args: A) -> ToolResult:
-        from solakit.tools.dispatch import Invocation
-
-        invocation = context.services
-        if not isinstance(invocation, Invocation) or invocation.call.name != name:
-            raise ToolError("Email requires its named dispatcher tools", ErrorCode.TOOL_DENIED)
-        settings = invocation.authority().email
-        assert settings is not None
-        async with asyncio.timeout(TOTAL_TIMEOUT):
-            return await service.send(invocation, settings, args)
-
-    return Tool(name, description, arguments, run, True, frozenset({Origin.INTERACTIVE}))
+from solakit.tools.integration import EffectTool, Integration, ReadTool, RegisteredTool
 
 
 def email_tools() -> tuple[RegisteredTool, ...]:
@@ -49,19 +29,23 @@ def email_tools() -> tuple[RegisteredTool, ...]:
             reader.read,
             trim_body,
         ),
-        write_tool(
+        EffectTool(
             "email.reply",
             "Send a plain-text reply to the original sender or Reply-To of an email. Copy id from "
             "email.search and search again if stale. An accepted result confirms SMTP handoff.",
             ReplyEmail,
-            sender,
+            sender.send,
+            EmailRepository,
+            frozenset({Origin.INTERACTIVE}),
         ),
-        write_tool(
+        EffectTool(
             "email.send",
             "Send a new plain-text email to one allowlisted bare address. An accepted result "
             "confirms SMTP handoff.",
             SendEmail,
-            sender,
+            sender.send,
+            EmailRepository,
+            frozenset({Origin.INTERACTIVE}),
         ),
     )
 

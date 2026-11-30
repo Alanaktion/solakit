@@ -23,6 +23,7 @@ from solakit.records import ErrorCode, ModelStep, Origin, RunState, ToolReceipt,
 from solakit.storage.backup import backup, restore
 from solakit.storage.store import Store
 from solakit.tools.email.reads import EmailReader
+from solakit.tools.email.repository import EmailRepository
 
 LOGIN = "sola@example.test"
 REPLY_TO = "operator@example.test"
@@ -418,7 +419,7 @@ def test_definite_smtp_rejection_can_retry(
         assert rejected.status == "failed" and rejected.effect == "none"
         assert rejected.failure and diagnostic in rejected.failure.message
         assert len(fixture.messages) == messages
-        assert not h.store.pending_email()
+        assert not EmailRepository(h.store).pending()
         fixture.smtp_result = "accepted"
         assert result(h.dispatch("email.send", **SEND))["smtp_accepted"]
         assert len(fixture.messages) == messages + 1
@@ -433,13 +434,13 @@ def test_lost_acknowledgement_blocks_after_restart(
         first = h.dispatch("email.send", **SEND)
         assert first.status == first.effect == "uncertain"
         assert first.failure and first.failure.code == ErrorCode.EFFECT_UNCERTAIN
-        [pending] = h.store.pending_email()
+        [pending] = EmailRepository(h.store).pending()
         assert pending.message_id in first.failure.message
         assert len(fixture.messages) == 1
         asyncio.run(h.store.stop())
         asyncio.run(h.store.start())
         new_run(h)
-        [same] = h.store.pending_email()
+        [same] = EmailRepository(h.store).pending()
         assert same == pending
         before = list(fixture.smtp_commands)
         blocked = h.dispatch("email.send", **SEND)
@@ -451,10 +452,10 @@ def test_lost_acknowledgement_blocks_after_restart(
         recovered = Store(tmp_path / "restored")
         asyncio.run(recovered.start())
         try:
-            assert recovered.pending_email() == [pending]
+            assert EmailRepository(recovered).pending() == [pending]
         finally:
             asyncio.run(recovered.stop())
-        h.store.resolve_email(
+        EmailRepository(h.store).resolve(
             pending.message_id, accepted=True, operator_evidence="fixture queue log"
         )
         fixture.smtp_result = "accepted"
@@ -478,4 +479,4 @@ def test_cancellation_closes_and_preserves_pending(
             assert await asyncio.to_thread(fixture.disconnected.wait, 3)
 
         asyncio.run(cancel())
-        assert len(h.store.pending_email()) == len(fixture.messages) == 1
+        assert len(EmailRepository(h.store).pending()) == len(fixture.messages) == 1

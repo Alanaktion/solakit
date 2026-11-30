@@ -31,7 +31,7 @@ from solakit.storage.search import search
 from solakit.storage.store import Store
 from solakit.tools.feeds import AcknowledgeFeedItems, ListFeedItems, ListFeeds, ProposeFeed
 from solakit.tools.files import GuardedFiles
-from solakit.tools.integration import ReadContext, ReadTool
+from solakit.tools.integration import EffectContext, EffectTool, ReadContext, ReadTool
 from solakit.tools.mcp import McpCall, McpClient, McpList
 from solakit.tools.registry import Registry
 from solakit.tools.web_fetch import CloudflareMarkdown, WebFetch
@@ -271,6 +271,10 @@ class ToolSession:
             async with asyncio.timeout(min(profile.budgets.tool_timeout_seconds, remaining)):
                 if isinstance(tool, ReadTool):
                     outcome = await tool.handler(invocation.read_context(), args)
+                elif isinstance(tool, EffectTool):
+                    outcome = await tool.handler(
+                        invocation.effect_context(), args, tool.repository(store)
+                    )
                 else:
                     context = ToolContext(
                         call.session_id,
@@ -461,6 +465,38 @@ class Invocation:
 
     def read_context(self) -> ReadContext:
         return ReadContext(self.authority, self.dispatcher.redactor.register)
+
+    def effect_context(self) -> EffectContext:
+        def check_effect() -> None:
+            self.authority("effect")
+
+        def clear_effect() -> None:
+            self.effect = "none"
+
+        def advise_uncertain(message: str) -> None:
+            self.uncertain_advice = message
+
+        def structured_result(data: dict[str, JsonValue], effect: str) -> ToolResult:
+            safe = self.dispatcher.redactor.value(data)
+            if (
+                self.structured_result_size(safe, effect)
+                > self.authority().budgets.tool_result_bytes
+            ):
+                raise ToolError("Result exceeds the tool budget", ErrorCode.BUDGET_EXCEEDED)
+            self.redacted_result = True
+            return ToolResult(data=safe)
+
+        return EffectContext(
+            self.authority,
+            self.dispatcher.redactor.register,
+            self.call,
+            check_effect,
+            self.begin_effect,
+            self.confirm_effect,
+            clear_effect,
+            advise_uncertain,
+            structured_result,
+        )
 
     def authority(self, service: str = "") -> EffectiveProfile:
         if self.closed:

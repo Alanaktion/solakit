@@ -6,11 +6,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import JsonValue
 
-from solakit.records import Origin
+from solakit.records import Origin, ToolCall
 from solakit.sdk import Tool, ToolArguments, ToolResult
 
 if TYPE_CHECKING:
     from solakit.config import EffectiveProfile, OperatorConfig
+    from solakit.storage.store import Store
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,29 @@ class ReadTool[A: ToolArguments]:
     origins: frozenset[Origin] = frozenset(Origin)
 
 
-type RegisteredTool = Tool[Any] | ReadTool[Any]
+@dataclass(frozen=True)
+class EffectContext(ReadContext):
+    call: ToolCall
+    check_effect: Callable[[], None]
+    begin_effect: Callable[[], None]
+    confirm_effect: Callable[[], None]
+    clear_effect: Callable[[], None]
+    advise_uncertain: Callable[[str], None]
+    structured_result: Callable[[dict[str, JsonValue], str], ToolResult]
+
+
+@dataclass(frozen=True)
+class EffectTool[A: ToolArguments, R]:
+    name: str
+    description: str
+    arguments: type[A]
+    handler: Callable[[EffectContext, A, R], Awaitable[ToolResult]]
+    repository: Callable[[Store], R]
+    origins: frozenset[Origin]
+    consequential: ClassVar[bool] = True
+
+
+type RegisteredTool = Tool[Any] | ReadTool[Any] | EffectTool[Any, Any]
 
 
 @dataclass(frozen=True)

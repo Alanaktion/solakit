@@ -11,7 +11,7 @@ from pydantic import JsonValue
 from solakit.records import SessionMode
 from solakit.sdk import SDK_VERSION, Origin, Tool, ToolArguments
 from solakit.tools.builtins import builtin_tools
-from solakit.tools.integration import ReadTool, RegisteredTool
+from solakit.tools.integration import EffectTool, ReadTool, RegisteredTool
 
 if TYPE_CHECKING:
     from solakit.config import EffectiveProfile
@@ -31,7 +31,7 @@ class Registry:
 
     def register(self, tool: RegisteredTool) -> None:
         if (
-            not isinstance(tool, (Tool, ReadTool))
+            not isinstance(tool, (Tool, ReadTool, EffectTool))
             or not isinstance(tool.name, str)
             or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tool.name)
         ):

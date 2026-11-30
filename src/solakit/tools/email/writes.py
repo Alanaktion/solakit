@@ -1,16 +1,18 @@
 """SMTP submission and reconciliation for the named email write tools."""
 
+import asyncio
 import re
 import smtplib
 from email.headerregistry import AddressHeader
 from email.message import Message
 from email.utils import format_datetime
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 
 from pydantic import Field, JsonValue
 
 from solakit.adapters.email import (
     CONTROL,
+    TOTAL_TIMEOUT,
     Mailbox,
     MailTransport,
     Submission,
@@ -21,11 +23,16 @@ from solakit.adapters.email import (
 from solakit.records import EmailSend, ErrorCode, new_id
 from solakit.sdk import ToolArguments, ToolError, ToolResult
 from solakit.storage.evidence import canonical, digest
-from solakit.tools.email.reads import EmailReader, ReadEmail, mailbox_scope, message_identity
+from solakit.tools.email.reads import (
+    EmailReader,
+    ReadEmail,
+    email_settings,
+    mailbox_scope,
+    message_identity,
+)
+from solakit.tools.email.repository import EmailRepository
 from solakit.tools.email.settings import EmailSettings
-
-if TYPE_CHECKING:
-    from solakit.tools.dispatch import Invocation
+from solakit.tools.integration import EffectContext
 
 ATOM = r"[A-Za-z0-9!#$%&'*+/=?^`{|}~_-]+"
 DOT_ATOM = rf"{ATOM}(?:\.{ATOM})*"
@@ -116,7 +123,17 @@ class EmailSender:
         self.reader = reader
 
     async def send(
-        self, invocation: Invocation, settings: EmailSettings, args: SendEmail | ReplyEmail
+        self, context: EffectContext, args: SendEmail | ReplyEmail, submissions: EmailRepository
+    ) -> ToolResult:
+        async with asyncio.timeout(TOTAL_TIMEOUT):
+            return await self._submit(context, email_settings(context), args, submissions)
+
+    async def _submit(
+        self,
+        context: EffectContext,
+        settings: EmailSettings,
+        args: SendEmail | ReplyEmail,
+        submissions: EmailRepository,
     ) -> ToolResult:
         smtp = settings.smtp
         if smtp is None or not smtp.recipients:
@@ -138,14 +155,10 @@ class EmailSender:
         else:
             message_identity(args.id, mailbox_scope(settings))
             target = [args.id]
-        request_hash = digest(canonical([settings.sender, invocation.call.name, target, body]))
-        store, call = invocation.dispatcher.store, invocation.call
-        if previous := store.email_attempt(request_hash, call.run_id):
-            return structured(
-                invocation,
-                accepted_result(previous),
-                invocation.authority().budgets.tool_result_bytes,
-            )
+        request_hash = digest(canonical([settings.sender, context.call.name, target, body]))
+        call = context.call
+        if previous := submissions.attempt(request_hash, call.run_id):
+            return context.structured_result(accepted_result(previous), "none")
         parent = references = None
         if isinstance(args, ReplyEmail):
 
@@ -157,7 +170,7 @@ class EmailSender:
                 return reply_envelope(header)
 
             recipient, subject, parent, references = await self.reader.source(
-                invocation.read_context(), settings, args.id, envelope
+                context, settings, args.id, envelope
             )
             if recipient not in smtp.recipients:
                 raise ToolError("Recipient is outside the email allowlist", ErrorCode.TOOL_DENIED)
@@ -175,8 +188,7 @@ class EmailSender:
             "message_id": record.message_id,
             "delivery": "unknown",
         }
-        cap = invocation.authority().budgets.tool_result_bytes
-        outcome = structured(invocation, result, cap, effect="confirmed")
+        outcome = context.structured_result(result, "confirmed")
         raw = make_message(
             settings.sender,
             recipient,
@@ -192,11 +204,10 @@ class EmailSender:
         client: Submission | None = None
         try:
             with MailTransport(smtp.host, smtp.port, tls) as transport:
-                invocation.begin_effect(
-                    (password := self.reader.password(invocation.read_context(), settings),)
-                )
+                password = self.reader.password(context, settings)
+                context.begin_effect()
                 connect = await transport.resolve()
-                invocation.authority("effect")
+                context.check_effect()
 
                 def prepare() -> Submission:
                     smtp_client = Submission(transport.host, transport.port, tls, connect)
@@ -208,11 +219,11 @@ class EmailSender:
                     return smtp_client
 
                 client = await transport.run(prepare)
-                invocation.authority("effect")
-                if previous := store.reserve_email(record):
-                    return structured(invocation, accepted_result(previous), cap)
+                context.check_effect()
+                if previous := submissions.reserve(record):
+                    return context.structured_result(accepted_result(previous), "none")
                 reserved = True
-                invocation.uncertain_advice = f". Ask the operator to verify {record.message_id}."
+                context.advise_uncertain(f". Ask the operator to verify {record.message_id}.")
                 await transport.run(lambda: client.submit(raw))
         except TimeoutError:
             raise
@@ -222,26 +233,17 @@ class EmailSender:
             if client is not None:
                 client.close()
             if not reserved:
-                invocation.effect = "none"
+                context.clear_effect()
             else:
                 assert client is not None
                 code = client.final_code
                 if code == 250:
-                    store.resolve_email(record.message_id, accepted=True, smtp_code=code)
-                    invocation.confirm_effect()
+                    submissions.resolve(record.message_id, accepted=True, smtp_code=code)
+                    context.confirm_effect()
                 elif not client.submitted or (code is not None and 400 <= code < 600):
-                    store.resolve_email(record.message_id, accepted=False, smtp_code=code)
-                    invocation.effect = "none"
+                    submissions.resolve(record.message_id, accepted=False, smtp_code=code)
+                    context.clear_effect()
         assert client is not None
         if client.final_code != 250:
             raise ToolError(f"SMTP did not accept the message ({client.final_code})")
         return outcome
-
-
-def structured(
-    invocation: Invocation, result: dict[str, JsonValue], cap: int, *, effect: str = "none"
-) -> ToolResult:
-    if invocation.structured_result_size(result, effect) > cap:
-        raise ToolError("Email result exceeds the tool budget", ErrorCode.BUDGET_EXCEEDED)
-    invocation.redacted_result = True
-    return ToolResult(data=result)
