@@ -7,7 +7,7 @@ import re
 import stat
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import Field, model_validator
 
@@ -17,7 +17,6 @@ from solakit.records import (
     Delegation,
     Delivery,
     DurableEvent,
-    EmailSend,
     FeedItem,
     FeedSubscription,
     ImageGeneration,
@@ -43,6 +42,7 @@ from solakit.records import (
     Value,
     new_id,
 )
+from solakit.tools.catalog import STORAGE_RECORDS
 
 RECORDS: dict[str, type[Record]] = {
     "session": Session,
@@ -66,8 +66,20 @@ RECORDS: dict[str, type[Record]] = {
     "scheduler": SchedulerControl,
     "image": ImageGeneration,
     "letter_publication": LetterPublication,
-    "email_send": EmailSend,
 }
+if RECORDS.keys() & STORAGE_RECORDS.keys() or "legacy" in STORAGE_RECORDS:
+    raise ValueError("Integration record kind conflicts with a core evidence kind")
+RECORDS.update({name: kind.model for name, kind in STORAGE_RECORDS.items()})
+EVENTLESS_KINDS = {
+    "session",
+    "legacy",
+    "job",
+    "feed",
+    "feed_item",
+    "occurrence",
+    "scheduler",
+    "letter_publication",
+} | {name for name, kind in STORAGE_RECORDS.items() if kind.session_event is None}
 SEGMENT = re.compile(r"^[0-9]{8}\.jsonl$")
 
 
@@ -162,6 +174,8 @@ def read_artifact(root: Path, artifact: Artifact, offset: int = 0, limit: int = 
 
 
 def event_type(kind: str, record: Record) -> str:
+    if kind in STORAGE_RECORDS and (event := STORAGE_RECORDS[kind].session_event) is not None:
+        return event
     if isinstance(record, Run):
         if record.state == RunState.QUEUED:
             return "run.admitted"
@@ -186,51 +200,16 @@ def event_type(kind: str, record: Record) -> str:
 class Entry(Value):
     schema_version: SchemaVersion = 1
     id: RecordID = Field(default_factory=new_id)
-    kind: Literal[
-        "session",
-        "run",
-        "message",
-        "model",
-        "request",
-        "tool",
-        "receipt",
-        "delegation",
-        "delivery",
-        "memory",
-        "memory_note",
-        "memory_recall",
-        "compaction",
-        "recovery",
-        "legacy",
-        "job",
-        "feed",
-        "feed_item",
-        "occurrence",
-        "scheduler",
-        "image",
-        "letter_publication",
-        "email_send",
-    ]
+    kind: str = Field(json_schema_extra={"enum": [*RECORDS, "legacy"]})
     record: dict[str, object]
     event: DurableEvent | None = None
     details: dict[str, object] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def valid_record(self) -> Entry:
-        if (
-            self.kind
-            not in (
-                "session",
-                "legacy",
-                "job",
-                "feed",
-                "feed_item",
-                "occurrence",
-                "scheduler",
-                "letter_publication",
-                "email_send",
-            )
-        ) != (self.event is not None):
+        if self.kind != "legacy" and self.kind not in RECORDS:
+            raise ValueError("unrecognized evidence record kind")
+        if (self.kind not in EVENTLESS_KINDS) != (self.event is not None):
             raise ValueError("execution entries require an event; session/legacy entries have none")
         if self.kind in RECORDS:
             record = RECORDS[self.kind].model_validate_json(canonical(self.record))

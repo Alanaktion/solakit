@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
-from solakit.adapters.email import mailbox_address
 from solakit.records import DELEGATION_TOOLS, Origin, SchemaVersion, SessionMode, Value
+from solakit.tools.catalog import INTEGRATIONS
+from solakit.tools.email.settings import EmailSettings
 from solakit.tools.registry import RegistryError, load_registry
 
 Count = Annotated[int, Field(ge=1, le=256)]
@@ -218,51 +219,6 @@ class WebSearchSettings(Value):
 class WebFetchSettings(Value):
     account_id: Annotated[str, Field(pattern=r"^[0-9a-fA-F]{32}$")]
     api_token_env: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")] = Field(repr=False)
-
-
-EMAIL_READ = frozenset({"email.search", "email.read"})
-EMAIL_WRITE = frozenset({"email.reply", "email.send"})
-EmailHost = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$")]
-EmailPort = Annotated[int, Field(ge=1, le=65535)]
-
-
-class SmtpSettings(Value):
-    host: EmailHost
-    port: EmailPort = 465
-    recipients: Annotated[tuple[str, ...], Field(max_length=128)] = ()
-
-    @field_validator("recipients", mode="before")
-    @classmethod
-    def recipient_sequence(cls, value: object) -> object:
-        return tuple(value) if isinstance(value, list) else value
-
-    @field_validator("recipients")
-    @classmethod
-    def exact_recipients(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(sorted({mailbox_address(address) for address in value}))
-
-
-class EmailSettings(Value):
-    imap_host: EmailHost
-    imap_port: EmailPort = 993
-    inbox: Annotated[str, Field(pattern=r"^[ -~]{1,255}$")] = "INBOX"
-    username: Annotated[str, Field(pattern=r"^[!-~]{1,254}$")]
-    sender: str
-    password_env: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")] = Field(repr=False)
-    smtp: SmtpSettings | None = None
-
-    @field_validator("sender")
-    @classmethod
-    def exact_sender(cls, value: str) -> str:
-        return mailbox_address(value)
-
-
-def email_tools(settings: EmailSettings | None, origin: Origin) -> frozenset[str]:
-    if settings is None:
-        return frozenset()
-    if settings.smtp and settings.smtp.recipients and origin == Origin.INTERACTIVE:
-        return EMAIL_READ | EMAIL_WRITE
-    return EMAIL_READ
 
 
 class McpServer(Value):
@@ -501,8 +457,11 @@ class EffectiveProfile(Value):
         values["web_search"]["api_key_env"] = "<redacted>" if self.web_search.api_key_env else None
         if self.web_fetch:
             values["web_fetch"]["api_token_env"] = "<redacted>"
-        if self.email:
-            values["email"]["password_env"] = "<redacted>"
+        for integration in INTEGRATIONS:
+            section = values[integration.settings_field]
+            if section is not None:
+                for key in integration.redacted_settings:
+                    section[key] = "<redacted>"
         for server in values["mcp_servers"].values():
             for key in ("headers", "headers_env"):
                 server[key] = dict.fromkeys(server[key], "<redacted>")
@@ -672,7 +631,7 @@ def resolve_profile(
         ("letters", "letters"),
         ("web_search", "web_search"),
         ("web_fetch", "web_fetch"),
-        ("email", "email"),
+        *((item.settings_field, item.settings_field) for item in INTEGRATIONS),
         ("feeds", "feeds"),
         ("mcp_servers", "mcp_servers"),
         ("shell", "shell"),
@@ -735,7 +694,8 @@ def resolve_profile(
         tools -= {"web.search"}
     if config.web_fetch is None:
         tools -= {"web.fetch"}
-    tools -= (EMAIL_READ | EMAIL_WRITE) - email_tools(config.email, origin)
+    for integration in INTEGRATIONS:
+        tools -= integration.unavailable_tools(integration.settings(config), origin)
     if not config.feeds.enabled:
         tools = frozenset(name for name in tools if not name.startswith("feeds."))
     if not config.mcp_servers:
@@ -837,8 +797,11 @@ def restrict_to_admission(
         tools -= {"web.search"}
     if admitted.web_fetch is None or current.web_fetch != admitted.web_fetch:
         tools -= {"web.fetch"}
-    email = admitted.email if current.email == admitted.email else None
-    tools -= (EMAIL_READ | EMAIL_WRITE) - email_tools(email, admitted.origin)
+    integration_settings = {}
+    for integration in INTEGRATIONS:
+        settings = integration.admitted_settings(current, admitted)
+        integration_settings[integration.settings_field] = settings
+        tools -= integration.unavailable_tools(settings, admitted.origin)
     if not (admitted.feeds.enabled and current.feeds.enabled):
         tools = frozenset(name for name in tools if not name.startswith("feeds."))
     if admitted.memory_mode != "off":
@@ -871,7 +834,7 @@ def restrict_to_admission(
         "git_repositories": repositories,
         "git_reserved": reserved,
         "letters": letters,
-        "email": email,
+        **integration_settings,
         "granted_tools": current.granted_tools & admitted.granted_tools,
         "shell_granted": shell_granted,
         "tools": tools,

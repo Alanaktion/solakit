@@ -18,7 +18,6 @@ from solakit.records import (
     DeliveryState,
     Document,
     DurableEvent,
-    EmailSend,
     ErrorCode,
     Failure,
     FeedItem,
@@ -50,6 +49,7 @@ from solakit.records import (
     utc_now,
 )
 from solakit.storage.evidence import (
+    EVENTLESS_KINDS,
     RECORDS,
     CorruptionError,
     Entry,
@@ -64,6 +64,8 @@ from solakit.storage.evidence import (
     publish,
     sync_directory,
 )
+from solakit.tools.catalog import STORAGE_MIGRATIONS
+from solakit.tools.integration import IntegrationRecord
 
 if TYPE_CHECKING:
     from solakit.config import EffectiveProfile
@@ -91,7 +93,7 @@ type StoredRecord = (
     | SchedulerControl
     | ImageGeneration
     | LetterPublication
-    | EmailSend
+    | IntegrationRecord
 )
 
 SCHEMA = """
@@ -114,7 +116,6 @@ CREATE INDEX event_pages ON outbox(
 CREATE INDEX tool_receipts ON entities(kind,json_extract(body,'$.tool_call_id'));
 CREATE INDEX model_attempts ON entities(kind,run_id,json_extract(body,'$.index'));
 CREATE TABLE imports (source TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
-PRAGMA user_version=1;
 """
 ID_ADAPTER = TypeAdapter(RecordID)
 TIME_ADAPTER = TypeAdapter(Timestamp)
@@ -126,7 +127,6 @@ CREATE TABLE login_sessions (
 );
 CREATE TABLE login_throttle (id INTEGER PRIMARY KEY CHECK(id=1),
  failures INTEGER NOT NULL, window_start REAL NOT NULL);
-PRAGMA user_version=2;
 """
 
 FEED_SCHEMA = """
@@ -134,19 +134,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS feed_item_keys ON entities(
  json_extract(body,'$.feed_id'),json_extract(body,'$.guid_hash')) WHERE kind='feed_item';
 CREATE INDEX IF NOT EXISTS feed_item_times ON entities(json_extract(body,'$.feed_id'),created_at,id)
  WHERE kind='feed_item' AND NOT json_extract(body,'$.deleted');
-PRAGMA user_version=3;
 """
 
-EMAIL_SCHEMA = """
-CREATE UNIQUE INDEX IF NOT EXISTS email_message_ids ON entities(json_extract(body,'$.message_id'))
- WHERE kind='email_send';
-CREATE UNIQUE INDEX IF NOT EXISTS email_pending ON entities(json_extract(body,'$.request_hash'))
- WHERE kind='email_send' AND json_extract(body,'$.outcome')='pending';
-CREATE UNIQUE INDEX IF NOT EXISTS email_accepted
- ON entities(json_extract(body,'$.request_hash'),run_id)
- WHERE kind='email_send' AND json_extract(body,'$.outcome')='accepted';
-PRAGMA user_version=4;
-"""
+# Versions are durable format identifiers. Integration migrations participate even
+# when tool execution is disabled.
+STATE_MIGRATIONS = {1: SCHEMA, 2: AUTH_SCHEMA, 3: FEED_SCHEMA}
+for version, migration in STORAGE_MIGRATIONS:
+    if version in STATE_MIGRATIONS:
+        raise ValueError(f"Duplicate state migration version {version}")
+    STATE_MIGRATIONS[version] = migration
+if sorted(STATE_MIGRATIONS) != list(range(1, max(STATE_MIGRATIONS) + 1)):
+    raise ValueError("State migration versions must be contiguous")
 
 ARCHIVED_SESSIONS = (
     "SELECT id FROM entities WHERE kind='session' AND json_extract(body,'$.archived')=1"
@@ -223,16 +221,15 @@ class Store:
             if version == 0:
                 if self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchone():
                     raise CorruptionError("unversioned operational database")
-                self.db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
-                sync_directory(self.root)
-            elif version not in (1, 2, 3, 4):
+            elif version not in STATE_MIGRATIONS:
                 raise CorruptionError("unsupported state schema version")
-            if version in (0, 1):
-                self.db.executescript("BEGIN IMMEDIATE;\n" + AUTH_SCHEMA + "\nCOMMIT;")
-            if version < 3:
-                self.db.executescript("BEGIN IMMEDIATE;\n" + FEED_SCHEMA + "\nCOMMIT;")
-            if version < 4:
-                self.db.executescript("BEGIN IMMEDIATE;\n" + EMAIL_SCHEMA + "\nCOMMIT;")
+            for target in range(version + 1, max(STATE_MIGRATIONS) + 1):
+                self.db.executescript(
+                    f"BEGIN IMMEDIATE;\n{STATE_MIGRATIONS[target]}\n"
+                    f"PRAGMA user_version={target};\nCOMMIT;"
+                )
+                if target == 1:
+                    sync_directory(self.root)
             if self.db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise CorruptionError("state integrity check failed")
             # shortcut: check archived payloads on reads/restore; rebuild offline for eager checks.
@@ -408,19 +405,7 @@ class Store:
         event = None
         sequence = 0
         entry_id = new_id()
-        if not isinstance(
-            record,
-            (
-                Session,
-                Job,
-                Occurrence,
-                SchedulerControl,
-                LetterPublication,
-                EmailSend,
-                FeedSubscription,
-                FeedItem,
-            ),
-        ):
+        if kind not in EVENTLESS_KINDS:
             sequence = self.db.execute(
                 "SELECT sequence FROM sessions WHERE id=?", (session_id,)
             ).fetchone()[0]
@@ -429,7 +414,9 @@ class Store:
                 {
                     "event_id": entry_id,
                     "session_id": session_id,
-                    "run_id": record.id if isinstance(record, Run) else record.run_id,
+                    "run_id": record.id
+                    if isinstance(record, Run)
+                    else getattr(record, "run_id", None),
                     "sequence": sequence,
                     "type": event_type(kind, record),
                     "payload": {"kind": kind, "record_id": record.id},
@@ -437,7 +424,7 @@ class Store:
             )
         return Entry(
             id=entry_id,
-            kind=kind,  # type: ignore[arg-type]
+            kind=kind,
             record=record.model_dump(mode="json"),
             event=event,
             details=details,
@@ -519,6 +506,18 @@ class Store:
         ):
             raise CorruptionError("record projection differs from evidence")
         return cls.model_validate_json(body)
+
+    def integration_records[T: IntegrationRecord](
+        self, model: type[T], query: str, parameters: tuple[str, ...] = ()
+    ) -> list[T]:
+        """Load integration projections through the same evidence checks as core records."""
+        return [self._read_row(row, model) for row in self.db.execute(query, parameters)]
+
+    def save_integration_record(self, record: IntegrationRecord) -> None:
+        self._commit((record,))
+
+    def tool_call(self, identity: str) -> ToolCall:
+        return self._load("tool", identity, ToolCall)
 
     def session(self, identity: str) -> Session:
         return self._load("session", identity, Session)
@@ -629,79 +628,6 @@ class Store:
             ):
                 raise ValueError("Letter publication cannot replace its original allocation")
         self._commit((record,))
-
-    def email_attempt(self, request_hash: str, run_id: str) -> EmailSend | None:
-        row = self.db.execute(
-            "SELECT * FROM entities WHERE kind='email_send' "
-            "AND json_extract(body,'$.request_hash')=? AND run_id=? "
-            "AND json_extract(body,'$.outcome')='accepted' "
-            "UNION ALL SELECT * FROM entities WHERE kind='email_send' "
-            "AND json_extract(body,'$.request_hash')=? "
-            "AND json_extract(body,'$.outcome')='pending' LIMIT 1",
-            (request_hash, run_id, request_hash),
-        ).fetchone()
-        return self._read_row(row, EmailSend) if row is not None else None
-
-    def reserve_email(self, record: EmailSend) -> EmailSend | None:
-        if previous := self.email_attempt(record.request_hash, record.run_id):
-            return previous
-        self.require_local_run(record.run_id)
-        call = self._load("tool", record.tool_call_id, ToolCall)
-        if (
-            call.name not in {"email.send", "email.reply"}
-            or call.run_id != record.run_id
-            or call.origin != record.origin
-            or record.origin != Origin.INTERACTIVE
-            or record.outcome != "pending"
-            or record.smtp_code is not None
-            or record.operator_evidence is not None
-        ):
-            raise ValueError("Email reservation differs from its tool intent")
-        self._commit((record,))
-        return None
-
-    def pending_email(self, message_id: str | None = None) -> list[EmailSend]:
-        if message_id is not None:
-            rows = self.db.execute(
-                "SELECT * FROM entities WHERE kind='email_send' "
-                "AND json_extract(body,'$.message_id')=? "
-                "AND json_extract(body,'$.outcome')='pending'",
-                (message_id,),
-            )
-        else:
-            rows = self.db.execute(
-                "SELECT * FROM entities WHERE kind='email_send' "
-                "AND json_extract(body,'$.outcome')='pending' ORDER BY created_at,id"
-            )
-        return [self._read_row(row, EmailSend) for row in rows]
-
-    def resolve_email(
-        self,
-        message_id: str,
-        *,
-        accepted: bool,
-        smtp_code: int | None = None,
-        operator_evidence: str | None = None,
-    ) -> EmailSend:
-        pending = self.pending_email(message_id)
-        if not pending:
-            raise KeyError("No pending send for this Message-ID")
-        if accepted and operator_evidence is None and smtp_code is None:
-            raise ValueError("SMTP acceptance requires a server response or operator evidence")
-        if operator_evidence is not None and smtp_code is not None:
-            raise ValueError("Email resolution requires one evidence source")
-        if smtp_code is not None and (smtp_code != 250 if accepted else not 400 <= smtp_code < 600):
-            raise ValueError("SMTP status differs from the outcome")
-        record = EmailSend.model_validate(
-            pending[0].model_dump()
-            | {
-                "outcome": "accepted" if accepted else "not_accepted",
-                "smtp_code": smtp_code,
-                "operator_evidence": operator_evidence,
-            }
-        )
-        self._commit((record,))
-        return record
 
     def jobs(self, *, include_deleted: bool = False) -> list[Job]:
         return [

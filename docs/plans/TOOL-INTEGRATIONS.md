@@ -1,0 +1,55 @@
+# Isolating built-in tool integrations
+
+## Phase 1 — Email reads (implemented)
+
+An integration builds its handlers once per registry. Email owns its argument
+models, settings validation, availability rules, explicit request names, and
+its IMAP and SMTP transport (`transport.py`) under `src/solakit/tools/email/`. The application lists the
+integration once in `tools/catalog.py`. The typed operator configuration and
+admission snapshot retain their existing `email` field and serialized shape.
+
+The registry validates read declarations and exposes their schemas through the
+usual grant checks. Dispatch records the attempt and validates arguments before
+passing a read handler its call-scoped authority and credential-registration
+callbacks. The handler rechecks authority after DNS resolution and before login.
+Dispatch redacts the result before an optional integration function trims it to
+fit the serialized receipt. Timeouts, cancellation and durable receipts follow
+the usual dispatch path. External packs continue to use SDK v1.
+
+## Phase 2 — SMTP and durable integration records (implemented)
+
+Send and reply receive an `EmailRepository` bound to the active store and a
+call-scoped `EffectContext`. The sender rechecks authority before SMTP
+authentication and again before reserving and submitting the message. A pending
+reservation blocks an identical send across runs. A confirmed submission supplies
+the original result on a retry within the same run. An ambiguous outcome keeps
+its reservation until the operator reconciles it.
+
+Email declares the `email_send` evidence model, its event and search policies,
+and the schema version 4 indexes in `tools/email/schema.py`. The core orders
+migrations and commits the projection and evidence outbox together. Startup,
+restore, search rebuild, and the operator reconciliation script use this catalog
+even when email execution is disabled. Existing state databases and JSONL
+evidence retain their on-disk formats.
+
+The email tests cover account changes before login, competing reservations,
+definite rejection, lost acknowledgement, cancellation, and restored pending
+sends with email disabled and subsequently re-enabled.
+
+## Phase 3 — A second read integration
+
+Implement the planned Wikipedia lookup with the same read declaration. Bind its
+HTTP client at registration and enforce current settings before I/O. A lookup
+needs the standard tool call and receipt. Its integration package, fixtures,
+operator configuration and catalog entry should cover the feature. Use the
+Wikipedia plan's redirect, disambiguation, privacy and output-budget checks.
+Review any required edits to the run loop, dispatcher or store before migrating
+another family. [Wikipedia lookup plan](NEXT-TOOLS-WIKI.md)
+
+## Subsequent families
+
+Migrate one family per PR. Start with stateless web reads, then use the proven
+storage contract for integrations such as letters. Keep cross-tool rules for
+delegation, origin restrictions, budgets and effect tracking in core. Give each
+family parity tests for disclosure, mid-call revocation and replay or recovery
+where applicable before deleting the old branches.

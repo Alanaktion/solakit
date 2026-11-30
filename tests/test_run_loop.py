@@ -26,7 +26,7 @@ from solakit.records import (
 from solakit.runtime import ApplicationContext, compose
 from solakit.sdk import Tool, ToolArguments, ToolContext, ToolResult
 from solakit.storage.evidence import canonical
-from solakit.tools.builtins import TOOLS
+from solakit.tools.builtins import builtin_tools
 from solakit.tools.registry import Registry
 
 
@@ -88,7 +88,7 @@ def harness(
         (
             *(
                 tool
-                for tool in TOOLS
+                for tool in builtin_tools()
                 if not tool.name.startswith("jobs.")
                 and (
                     profile.blog_repository is not None

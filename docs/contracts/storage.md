@@ -6,7 +6,7 @@ loop; there is no extra worker or independent SQLite writer.
 
 ## Layout and framing
 
-`state.db` (SQLite schema/user_version 2, WAL, synchronous FULL) owns operational
+`state.db` (SQLite schema/user_version 4, WAL, synchronous FULL) owns operational
 records, admission keys, per-session sequences and the evidence outbox.
 `evidence/00000001.jsonl` and subsequent numbered segments contain versioned
 entries with stable IDs, a typed record, optional per-session durable event, and
@@ -29,6 +29,7 @@ legacy files byte for byte. `search.db` is disposable and contains no authority.
 | Message/model/tool/receipt/compaction | Check parent identities + insert immutable record + sequence + outbox | Record/event durable before return; tool intent return precedes any future effect |
 | Delivery/memory transition | Validate lifecycle + latest state + sequence + outbox | New snapshot/event durable before return; no success inferred from missing state |
 | Letter publication | Reserve request or reply target + latest phase + outbox | Prepared allocation precedes file creation. Confirmed result follows verified push or operator reconciliation. Global ledger entries retain the original tool intent ID across session archival. |
+| Email submission | Reserve the request hash before submitting the message body. Record the SMTP or operator outcome in the same ledger. | Version 4 `email_send` evidence survives restart and restore, including when email tools are disabled. These private ledger entries carry no session event and are excluded from search. |
 | Search projection | No authoritative mutation | Best effort after append; failure marks search degraded and does not undo a successful write |
 | Backup | Writer held; drain outbox; SQLite backup API | Evidence high-water sizes + hashes + state backup + atomic manifest; restore verifies all files before publication |
 | Legacy fixture import | Source digest ledger and deterministic import identities | Preserve raw source first; retain unknown fields in normalized legacy entries; retry is idempotent |

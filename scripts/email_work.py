@@ -8,6 +8,7 @@ from solakit.config import DEFAULT_CONFIG, load_config, resolve_profile
 from solakit.runtime import DataDirectoryLock, OwnershipError
 from solakit.storage.evidence import StorageError
 from solakit.storage.store import Store
+from solakit.tools.email.repository import EmailRepository
 
 
 async def run(args: argparse.Namespace) -> None:
@@ -22,14 +23,14 @@ async def run(args: argparse.Namespace) -> None:
     try:
         await store.start()
         if args.message_id:
-            record = store.resolve_email(
+            record = EmailRepository(store).resolve(
                 args.message_id,
                 accepted=args.outcome == "accepted",
                 operator_evidence=args.evidence,
             )
             print(f"{record.message_id} {record.outcome}")
         else:
-            for record in store.pending_email():
+            for record in EmailRepository(store).pending():
                 print(f"{record.message_id} {record.created_at.isoformat()}")
     finally:
         try:

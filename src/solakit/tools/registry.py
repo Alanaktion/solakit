@@ -4,13 +4,14 @@ import importlib
 import inspect
 import re
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
 from solakit.records import SessionMode
 from solakit.sdk import SDK_VERSION, Origin, Tool, ToolArguments
-from solakit.tools.builtins import TOOLS
+from solakit.tools.builtins import builtin_tools
+from solakit.tools.integration import EffectTool, ReadTool, RegisteredTool
 
 if TYPE_CHECKING:
     from solakit.config import EffectiveProfile
@@ -21,16 +22,16 @@ class RegistryError(ValueError):
 
 
 class Registry:
-    def __init__(self, tools: Iterable[Tool[Any]] = ()) -> None:
-        self.tools: dict[str, Tool[Any]] = {}
+    def __init__(self, tools: Iterable[RegisteredTool] = ()) -> None:
+        self.tools: dict[str, RegisteredTool] = {}
         self.schemas: dict[str, dict[str, JsonValue]] = {}
         self.code_roots: list[str] = []
         for tool in tools:
             self.register(tool)
 
-    def register(self, tool: Tool[Any]) -> None:
+    def register(self, tool: RegisteredTool) -> None:
         if (
-            not isinstance(tool, Tool)
+            not isinstance(tool, (Tool, ReadTool, EffectTool))
             or not isinstance(tool.name, str)
             or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tool.name)
         ):
@@ -85,6 +86,8 @@ class Registry:
             if not isinstance(declared, (tuple, list)):
                 raise RegistryError(f"module must declare TOOLS: {name}")
             for tool in declared:
+                if not isinstance(tool, Tool):
+                    raise RegistryError(f"invalid SDK tool in module: {name}")
                 self.register(tool)
             location = getattr(module, "__file__", None)
             if location:
@@ -124,6 +127,6 @@ class Registry:
 
 
 def load_registry(modules: Iterable[str] = ()) -> Registry:
-    registry = Registry(TOOLS)
+    registry = Registry(builtin_tools())
     registry.load(modules)
     return registry
