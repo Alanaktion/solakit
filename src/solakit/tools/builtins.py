@@ -7,7 +7,7 @@ from pydantic import Field
 
 from solakit.records import RecordID
 from solakit.sdk import Origin, Tool, ToolArguments, ToolContext, ToolError, ToolResult
-from solakit.tools.email import EMAIL
+from solakit.tools.catalog import INTEGRATIONS
 from solakit.tools.feeds import FEED_TOOLS
 from solakit.tools.git import GitDiff, GitPublish, GitTarget, run_git
 from solakit.tools.integration import RegisteredTool
@@ -579,9 +579,6 @@ TOOLS = (
         JobPauseAll,
     ),
 )
-
-
-INTEGRATIONS = (EMAIL,)
 
 
 def builtin_tools() -> tuple[RegisteredTool, ...]:

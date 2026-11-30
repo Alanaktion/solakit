@@ -2,7 +2,8 @@
 
 from typing import TYPE_CHECKING
 
-from solakit.records import EmailSend, Origin, ToolCall
+from solakit.records import Origin
+from solakit.tools.email.schema import EmailSend
 
 if TYPE_CHECKING:
     from solakit.storage.store import Store
@@ -13,7 +14,8 @@ class EmailRepository:
         self.store = store
 
     def attempt(self, request_hash: str, run_id: str) -> EmailSend | None:
-        row = self.store.db.execute(
+        records = self.store.integration_records(
+            EmailSend,
             "SELECT * FROM entities WHERE kind='email_send' "
             "AND json_extract(body,'$.request_hash')=? AND run_id=? "
             "AND json_extract(body,'$.outcome')='accepted' "
@@ -21,14 +23,14 @@ class EmailRepository:
             "AND json_extract(body,'$.request_hash')=? "
             "AND json_extract(body,'$.outcome')='pending' LIMIT 1",
             (request_hash, run_id, request_hash),
-        ).fetchone()
-        return self.store._read_row(row, EmailSend) if row is not None else None
+        )
+        return records[0] if records else None
 
     def reserve(self, record: EmailSend) -> EmailSend | None:
         if previous := self.attempt(record.request_hash, record.run_id):
             return previous
         self.store.require_local_run(record.run_id)
-        call = self.store._load("tool", record.tool_call_id, ToolCall)
+        call = self.store.tool_call(record.tool_call_id)
         if (
             call.name not in {"email.send", "email.reply"}
             or call.run_id != record.run_id
@@ -39,23 +41,23 @@ class EmailRepository:
             or record.operator_evidence is not None
         ):
             raise ValueError("Email reservation differs from its tool intent")
-        self.store._commit((record,))
+        self.store.save_integration_record(record)
         return None
 
     def pending(self, message_id: str | None = None) -> list[EmailSend]:
         if message_id is not None:
-            rows = self.store.db.execute(
+            return self.store.integration_records(
+                EmailSend,
                 "SELECT * FROM entities WHERE kind='email_send' "
                 "AND json_extract(body,'$.message_id')=? "
                 "AND json_extract(body,'$.outcome')='pending'",
                 (message_id,),
             )
-        else:
-            rows = self.store.db.execute(
-                "SELECT * FROM entities WHERE kind='email_send' "
-                "AND json_extract(body,'$.outcome')='pending' ORDER BY created_at,id"
-            )
-        return [self.store._read_row(row, EmailSend) for row in rows]
+        return self.store.integration_records(
+            EmailSend,
+            "SELECT * FROM entities WHERE kind='email_send' "
+            "AND json_extract(body,'$.outcome')='pending' ORDER BY created_at,id",
+        )
 
     def resolve(
         self,
@@ -82,5 +84,5 @@ class EmailRepository:
                 "operator_evidence": operator_evidence,
             }
         )
-        self.store._commit((record,))
+        self.store.save_integration_record(record)
         return record

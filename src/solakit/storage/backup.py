@@ -13,7 +13,7 @@ from solakit.storage.evidence import (
     publish,
     sync_directory,
 )
-from solakit.storage.store import Store
+from solakit.storage.store import STATE_MIGRATIONS, Store
 
 
 def file_metadata(path: Path) -> dict[str, object]:
@@ -137,7 +137,7 @@ def restore(source: Path, destination: Path) -> None:
     try:
         if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise CorruptionError("restored state integrity check failed")
-        if check.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4):
+        if check.execute("PRAGMA user_version").fetchone()[0] not in STATE_MIGRATIONS:
             raise CorruptionError("unsupported backup state schema")
         # Reuse reconciliation read-only, without running startup recovery or indexing.
         check.row_factory = sqlite3.Row

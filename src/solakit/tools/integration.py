@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import JsonValue
 
-from solakit.records import Origin, ToolCall
+from solakit.records import Origin, Record, ToolCall
 from solakit.sdk import Tool, ToolArguments, ToolResult
 
 if TYPE_CHECKING:
@@ -59,6 +59,24 @@ class EffectTool[A: ToolArguments, R]:
 type RegisteredTool = Tool[Any] | ReadTool[Any] | EffectTool[Any, Any]
 
 
+class IntegrationRecord(Record):
+    """A durable record owned by a built-in integration."""
+
+
+@dataclass(frozen=True)
+class RecordKind:
+    name: str
+    model: type[IntegrationRecord]
+    session_event: str | None
+    searchable: bool
+
+
+@dataclass(frozen=True)
+class IntegrationStorage:
+    records: tuple[RecordKind, ...]
+    migrations: tuple[tuple[int, str], ...]
+
+
 @dataclass(frozen=True)
 class Integration[S]:
     tools: Callable[[], tuple[RegisteredTool, ...]]
@@ -68,6 +86,8 @@ class Integration[S]:
     settings_field: str
     settings: Callable[[OperatorConfig | EffectiveProfile], S | None]
     unavailable_tools: Callable[[S | None, Origin], frozenset[str]]
+    redacted_settings: tuple[str, ...] = ()
+    storage: IntegrationStorage | None = None
 
     def admitted_settings(self, current: EffectiveProfile, admitted: EffectiveProfile) -> S | None:
         original = self.settings(admitted)

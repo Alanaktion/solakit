@@ -327,18 +327,16 @@ class ToolSession:
                     if invocation.redacted_result
                     else self.dispatcher.redactor.value(outcome.data)
                 )
-                if isinstance(tool, ReadTool):
+                if isinstance(tool, (ReadTool, EffectTool)):
                     cap = invocation.authority().budgets.tool_result_bytes
 
                     def fits() -> bool:
-                        return invocation.structured_result_size(safe) <= cap
+                        return invocation.structured_result_size(safe, invocation.effect) <= cap
 
-                    if tool.trim is not None:
+                    if isinstance(tool, ReadTool) and tool.trim is not None:
                         tool.trim(safe, fits)
                     if not fits():
-                        raise ToolError(
-                            "Read result exceeds the tool budget", ErrorCode.BUDGET_EXCEEDED
-                        )
+                        raise ToolError("Result exceeds the tool budget", ErrorCode.BUDGET_EXCEEDED)
                 raw = canonical(safe).decode() if not isinstance(safe, str) else safe
                 encoded = raw.encode("utf-8")
                 result_bytes, result_sha256 = len(encoded), digest(encoded)
@@ -483,8 +481,8 @@ class Invocation:
                 > self.authority().budgets.tool_result_bytes
             ):
                 raise ToolError("Result exceeds the tool budget", ErrorCode.BUDGET_EXCEEDED)
-            self.redacted_result = True
-            return ToolResult(data=safe)
+            # Dispatch applies redaction to the actual returned value after I/O.
+            return ToolResult(data=data)
 
         return EffectContext(
             self.authority,

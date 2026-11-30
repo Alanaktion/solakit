@@ -3,10 +3,12 @@ import json
 import re
 import shutil
 import socketserver
+import sqlite3
 import ssl
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -21,7 +23,9 @@ from solakit.config import OperatorConfig, resolve_profile
 from solakit.engine.run_loop import render_receipt
 from solakit.records import ErrorCode, ModelStep, Origin, RunState, ToolReceipt, new_id
 from solakit.storage.backup import backup, restore
+from solakit.storage.search import rebuild
 from solakit.storage.store import Store
+from solakit.tools.dispatch import Dispatcher
 from solakit.tools.email.reads import EmailReader
 from solakit.tools.email.repository import EmailRepository
 
@@ -452,15 +456,90 @@ def test_lost_acknowledgement_blocks_after_restart(
         recovered = Store(tmp_path / "restored")
         asyncio.run(recovered.start())
         try:
-            assert EmailRepository(recovered).pending() == [pending]
+            submissions = EmailRepository(recovered)
+            assert submissions.pending() == [pending]
+            rebuild(recovered.root)
+            with sqlite3.connect(recovered.root / "search.db") as db:
+                assert db.execute(
+                    "SELECT count(*) FROM documents WHERE kind='email_send'"
+                ).fetchone() == (0,)
+            disabled = Dispatcher(
+                recovered, h.dispatcher.registry, lambda admitted: changed(admitted, email=None)
+            )
+            restored = replace(h, store=recovered, dispatcher=disabled)
+            new_run(restored)
+            assert "email.send" not in restored.session.eligible()
+            assert restored.dispatch("email.send", **SEND).status == "denied"
+            disabled.current = lambda admitted: admitted
+            blocked = restored.dispatch("email.send", **SEND)
+            assert blocked.failure and pending.message_id in blocked.failure.message
+            assert fixture.smtp_commands == before
+            submissions.resolve(
+                pending.message_id, accepted=True, operator_evidence="fixture queue log"
+            )
+            fixture.smtp_result = "accepted"
+            sent = result(restored.dispatch("email.send", **SEND))
+            assert sent["message_id"] != pending.message_id
+            assert result(restored.dispatch("email.send", **SEND)) == sent
+            assert len(fixture.messages) == 2
         finally:
             asyncio.run(recovered.stop())
-        EmailRepository(h.store).resolve(
-            pending.message_id, accepted=True, operator_evidence="fixture queue log"
-        )
-        fixture.smtp_result = "accepted"
-        assert result(h.dispatch("email.send", **SEND))["message_id"] != pending.message_id
-        assert len(fixture.messages) == 2
+
+
+def test_email_indexes_upgrade_from_schema_three(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    asyncio.run(store.start())
+    asyncio.run(store.stop())
+    indexes = {"email_pending", "email_message_ids", "email_accepted"}
+    with sqlite3.connect(tmp_path / "state.db") as db:
+        for name in indexes:
+            db.execute(f"DROP INDEX {name}")
+        db.execute("PRAGMA user_version=3")
+
+    asyncio.run(store.start())
+    try:
+        assert store.db.execute("PRAGMA user_version").fetchone()[0] == 4
+        unique_indexes = {
+            row["name"] for row in store.db.execute("PRAGMA index_list(entities)") if row["unique"]
+        }
+        assert indexes <= unique_indexes
+    finally:
+        asyncio.run(store.stop())
+
+
+def test_competing_sends_reserve_once(
+    tmp_path: Path,
+    mail: tuple[MailFixture, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture, settings = mail
+    fixture.smtp_result = "lost"
+    with opened(tmp_path, email=settings) as h:
+
+        async def compete() -> tuple[ToolReceipt, ToolReceipt]:
+            both_started = asyncio.Barrier(2)
+            resolve = MailTransport.resolve
+
+            async def resolve_together(transport: MailTransport) -> Callable[[], ssl.SSLSocket]:
+                connect = await resolve(transport)
+                await asyncio.wait_for(both_started.wait(), 3)
+                return connect
+
+            monkeypatch.setattr(MailTransport, "resolve", resolve_together)
+            # Independent bindings pass the initial lookup before either can reserve.
+            other = h.dispatcher.bind(h.step.run_id)
+            return await asyncio.gather(
+                h.session.dispatch(h.call("email.send", **SEND)),
+                other.dispatch(h.call("email.send", **SEND)),
+            )
+
+        receipts = asyncio.run(compete())
+        [pending] = EmailRepository(h.store).pending()
+        assert all(r.failure and pending.message_id in r.failure.message for r in receipts)
+        assert sorted(r.effect for r in receipts) == ["none", "uncertain"]
+        # Both SMTP sessions may prepare DATA. Only the reservation owner submits a body.
+        assert fixture.smtp_commands.count(b"DATA") == 2
+        assert len(fixture.messages) == 1
 
 
 def test_cancellation_closes_and_preserves_pending(

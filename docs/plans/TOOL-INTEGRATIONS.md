@@ -1,11 +1,11 @@
 # Isolating built-in tool integrations
 
-## Phase 1 — Email reads
+## Phase 1 — Email reads (implemented)
 
 An integration builds its handlers once per registry. Email owns its argument
 models, settings validation, availability rules, explicit request names, and
 IMAP operations under `src/solakit/tools/email/`. The application lists the
-integration once in `tools/builtins.py`. The typed operator configuration and
+integration once in `tools/catalog.py`. The typed operator configuration and
 admission snapshot retain their existing `email` field and serialized shape.
 
 The registry validates read declarations and exposes their schemas through the
@@ -16,26 +16,25 @@ Dispatch redacts the result before an optional integration function trims it to
 fit the serialized receipt. Timeouts, cancellation and durable receipts follow
 the usual dispatch path. External packs continue to use SDK v1.
 
-## Phase 2 — SMTP and durable integration records
+## Phase 2 — SMTP and durable integration records (implemented)
 
-1. Extract an email submission repository from `Store`. Give the send and reply
-   handlers a bound repository and a call-scoped interface for authorization,
-   effect markers, and uncertain-outcome advice. Keep the reservation, unique
-   indexes and transition checks together. A pending identical request must
-   block across runs. A confirmed submission must deduplicate within its run.
-2. Move the `email_send` record model, its evidence/event requirements, indexes,
-   and exclusion from search into an email storage declaration. Core owns the
-   evidence append protocol, SQLite transaction boundaries, migration ordering,
-   and backup validation. Load built-in storage declarations during startup,
-   restore and search rebuild, including when execution is disabled.
-3. Preserve the on-disk kind, IDs, hashes, evidence encoding and old schema
-   upgrade path. Validate with pre-refactor data, restore a pending submission
-   with email disabled, then re-enable it and retry. Verify zero additional SMTP
-   submissions until the operator resolves uncertainty. Also exercise definite
-   rejection, accepted retries, cancellation, and competing reservations.
+Send and reply receive an `EmailRepository` bound to the active store and a
+call-scoped `EffectContext`. The sender rechecks authority before SMTP
+authentication and again before reserving and submitting the message. A pending
+reservation blocks an identical send across runs. A confirmed submission supplies
+the original result on a retry within the same run. An ambiguous outcome keeps
+its reservation until the operator reconciles it.
 
-Land the repository extraction separately from the storage registration change
-so each can be checked against the current reconciliation fixtures.
+Email declares the `email_send` evidence model, its event and search policies,
+and the schema version 4 indexes in `tools/email/schema.py`. The core orders
+migrations and commits the projection and evidence outbox together. Startup,
+restore, search rebuild, and the operator reconciliation script use this catalog
+even when email execution is disabled. Existing state databases and JSONL
+evidence retain their on-disk formats.
+
+The email tests cover account changes before login, competing reservations,
+definite rejection, lost acknowledgement, cancellation, and restored pending
+sends with email disabled and subsequently re-enabled.
 
 ## Phase 3 — A second read integration
 

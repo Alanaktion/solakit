@@ -19,6 +19,7 @@ from solakit.storage.evidence import (
     parse_entry,
     sync_directory,
 )
+from solakit.tools.catalog import STORAGE_RECORDS
 
 SCHEMA = """
 CREATE TABLE sources(segment TEXT PRIMARY KEY, size INTEGER NOT NULL, sha256 TEXT NOT NULL);
@@ -66,8 +67,13 @@ def _document(entry: Entry) -> tuple[str, str, str, str, str]:
     return identity, session, run, entry.kind, text
 
 
+_EXCLUDED = {"feed", "feed_item"} | {
+    name for name, kind in STORAGE_RECORDS.items() if not kind.searchable
+}
+
+
 def _insert(db: sqlite3.Connection, ref: Reference, entry: Entry) -> bool:
-    if entry.kind in ("feed", "feed_item", "email_send"):
+    if entry.kind in _EXCLUDED:
         return False
     db.execute("INSERT INTO refs VALUES (?,?)", (entry.id, ref.model_dump_json()))
     db.execute("INSERT INTO documents VALUES (?,?,?,?,?,?)", (entry.id, *_document(entry)))

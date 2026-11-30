@@ -20,7 +20,7 @@ from solakit.adapters.email import (
     mailbox_address,
     make_message,
 )
-from solakit.records import EmailSend, ErrorCode, new_id
+from solakit.records import ErrorCode, new_id
 from solakit.sdk import ToolArguments, ToolError, ToolResult
 from solakit.storage.evidence import canonical, digest
 from solakit.tools.email.reads import (
@@ -31,6 +31,7 @@ from solakit.tools.email.reads import (
     message_identity,
 )
 from solakit.tools.email.repository import EmailRepository
+from solakit.tools.email.schema import EmailSend
 from solakit.tools.email.settings import EmailSettings
 from solakit.tools.integration import EffectContext
 

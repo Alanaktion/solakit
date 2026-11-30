@@ -41,7 +41,7 @@ from solakit.sdk import ToolError
 from solakit.storage.evidence import StorageError, canonical, digest
 from solakit.storage.store import Store
 from solakit.storage.uploads import Uploads
-from solakit.tools.builtins import INTEGRATIONS
+from solakit.tools.catalog import INTEGRATIONS
 from solakit.tools.dispatch import WORKER_TOOLS, Dispatcher, receipt_content
 from solakit.tools.images import MAX_IMAGE_BYTES
 

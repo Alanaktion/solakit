@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, ValidationError, field_validator, model_validator
 
 from solakit.records import DELEGATION_TOOLS, Origin, SchemaVersion, SessionMode, Value
-from solakit.tools.builtins import INTEGRATIONS
+from solakit.tools.catalog import INTEGRATIONS
 from solakit.tools.email.settings import EmailSettings
 from solakit.tools.registry import RegistryError, load_registry
 
@@ -457,8 +457,11 @@ class EffectiveProfile(Value):
         values["web_search"]["api_key_env"] = "<redacted>" if self.web_search.api_key_env else None
         if self.web_fetch:
             values["web_fetch"]["api_token_env"] = "<redacted>"
-        if self.email:
-            values["email"]["password_env"] = "<redacted>"
+        for integration in INTEGRATIONS:
+            section = values[integration.settings_field]
+            if section is not None:
+                for key in integration.redacted_settings:
+                    section[key] = "<redacted>"
         for server in values["mcp_servers"].values():
             for key in ("headers", "headers_env"):
                 server[key] = dict.fromkeys(server[key], "<redacted>")
@@ -628,7 +631,7 @@ def resolve_profile(
         ("letters", "letters"),
         ("web_search", "web_search"),
         ("web_fetch", "web_fetch"),
-        ("email", "email"),
+        *((item.settings_field, item.settings_field) for item in INTEGRATIONS),
         ("feeds", "feeds"),
         ("mcp_servers", "mcp_servers"),
         ("shell", "shell"),
