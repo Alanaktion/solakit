@@ -9,7 +9,6 @@ for setup and recovery.
 
 | Plan | First tool surface |
 | --- | --- |
-| [Email](NEXT-TOOLS-EMAIL.md) | `email.search`, `email.read`, `email.reply`, `email.send` |
 | [Wikipedia lookups](NEXT-TOOLS-WIKI.md) | `wiki.summary` |
 
 Reuse the [tool registry and dispatcher](../contracts/tools.md), including typed
@@ -24,6 +23,9 @@ before credentialed reads and effect markers for sends or mutations. Preserve
 uncertain effects for operator reconciliation. Validate changes with disposable
 fixtures and record live checks separately from deterministic tests. Update the
 configuration example and tool contract when a plan ships.
+
+The [email plan](NEXT-TOOLS-EMAIL.md) shipped with
+[read-only inbox access and interactive SMTP tools](../contracts/tools.md#email).
 
 The [RSS feed-lite plan](NEXT-TOOLS-FEED.md) shipped with
 [operator-managed subscriptions and a local reader](../chat-ui.md#reading-feeds)

@@ -75,7 +75,13 @@ def named_tools(text: str, names: Sequence[str]) -> set[str]:
 def requested_tools(text: str, names: Sequence[str]) -> set[str]:
     # shortcut: English imperative matching is conservative; expand only with evaluated cases.
     text = re.sub(r"\b(?:do not|don't|never)\b[^.;\n]*", "", text, flags=re.I)
-    file_text = re.sub(r"\bfeeds\.(?:list|items|propose|acknowledge)\b", "", text, flags=re.I)
+    file_text = re.sub(
+        r"\b(?:feeds\.(?:list|items|propose|acknowledge)|email\.(?:search|read|send|reply))"
+        r"\b(?!\.[\w-])",
+        "",
+        text,
+        flags=re.I,
+    )
     file_target = bool(
         re.search(
             r"\b[\w-]+\.[a-zA-Z0-9]{1,8}\b|(?:/|\\)[\w-]+|"
@@ -100,6 +106,8 @@ def requested_tools(text: str, names: Sequence[str]) -> set[str]:
     text = re.sub(r'```.*?```|"[^"]*"|“[^”]*”', "", text, flags=re.S).strip()
     file_command = re.match(prefix + r"(copy|rename|move|mkdir)\b", text)
     if not web_page and not file_command and not re.match(prefix + rf"(?:{_ACTIONS})\b", text):
+        if re.match(prefix + r"(?:find|send|reply)\b", text):
+            return named_tools(text, [name for name in names if name.startswith("email.")])
         return set()
     if re.match(prefix + r"show\b.*\b(?:how to|example|meaning)\b", text):
         return set()
@@ -155,6 +163,7 @@ def requested_tools(text: str, names: Sequence[str]) -> set[str]:
             or bool(re.search(r"\b(?:blogs?|posts?)\b", text))
         )
         and (not name.startswith("mcp.") or name in explicit or bool(re.search(r"\bmcp\b", text)))
+        and (not name.startswith("email.") or name in explicit)
         and (
             not name.startswith("feeds.")
             or name in explicit

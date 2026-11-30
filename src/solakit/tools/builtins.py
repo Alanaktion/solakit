@@ -7,6 +7,7 @@ from pydantic import Field
 
 from solakit.records import RecordID
 from solakit.sdk import Origin, Tool, ToolArguments, ToolContext, ToolError, ToolResult
+from solakit.tools.email import EMAIL_TOOLS
 from solakit.tools.feeds import FEED_TOOLS
 from solakit.tools.git import GitDiff, GitPublish, GitTarget, run_git
 from solakit.tools.letters import Inbox, ReadLetter, ReplyLetter, SendLetter, run_letters
@@ -297,6 +298,7 @@ def job_tool[A: ToolArguments](action: str, description: str, arguments: type[A]
 
 
 TOOLS = (
+    *EMAIL_TOOLS,
     *FEED_TOOLS,
     Tool(
         "delegate.run",

@@ -398,6 +398,47 @@ The tool requires both a grant and the same `[web_fetch]` settings at admission
 and execution. Older admissions without these settings keep it ineligible.
 [Configuration](../config.md#web_fetch)
 
+## Email
+
+Configure one IMAP inbox in `[email]` and grant individual tools or a matching
+wildcard. Sending requires an SMTP relay, an exact recipient allowlist, and an
+interactive run. Both new messages and replies go through the same allowlist.
+Credentials come from the runtime environment. [Configuration](../config.md#email)
+
+| Tool | Behavior |
+| --- | --- |
+| `email.search(query="", unread_only=false)` | Finds up to ten matching headers, newest mailbox arrivals first. Returns `messages` with opaque `id`, sender, subject, date and unread state, plus `has_more`. An empty query finds recent mail. |
+| `email.read(id)` | Returns the headers, Message-ID, plain-text `body` and `truncated`. A null body means no readable inline plain-text part was found. |
+| `email.reply(id, body)` | Sends one plain-text reply to the source's Reply-To or From, with thread headers taken from the source. |
+| `email.send(to, subject, body)` | Sends one plain-text message to one bare address. |
+
+Copy IDs from search and search again if an ID becomes stale. The inbox stays
+read-only and the tools preserve unread state. Header reads are capped at 16 KiB
+and the selected text MIME part at 64 KiB before decoding. The tool result
+budget can reduce the returned text or number of headers. Attachments are
+skipped. Mail content is untrusted external data. Arguments and results are
+retained in normal tool evidence.
+
+A successful SMTP receipt contains `smtp_accepted: true`, the outgoing
+`message_id`, and `delivery: "unknown"`. An identical accepted request in the
+same run returns its original acceptance. An unresolved submission blocks the
+identical request across runs. An explicit SMTP rejection permits retry, and a
+fresh run can repeat a previously confirmed send.
+
+With the runtime stopped, list pending submissions and check the Message-ID in
+the relay's queue or logs. Record a verified outcome using a reference to that
+evidence. Leave the entry pending while the outcome is unverified.
+
+```sh
+uv run --locked python -m scripts.email_work
+uv run --locked python -m scripts.email_work \
+  --message-id '<OUTGOING-MESSAGE-ID>' --outcome accepted --evidence 'relay log entry reference'
+```
+
+Use `--outcome not-accepted` when the evidence establishes that the relay did
+not take responsibility for the message. Both commands accept `--config` and
+`--profile` to select the original runtime data directory.
+
 ## RSS and Atom feeds
 
 Enable `[feeds]` and grant `feeds.list`, `feeds.propose`, `feeds.items`, and

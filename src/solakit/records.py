@@ -348,6 +348,18 @@ class LetterPublication(Record):
     result: LetterResult | None = None
 
 
+class EmailSend(Record):
+    run_id: RecordID
+    tool_call_id: RecordID
+    message_id: Annotated[str, Field(pattern=r"^<[0-9a-f]{32}@[a-z0-9.-]+>$")]
+    request_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    outcome: Literal["pending", "accepted", "not_accepted"] = "pending"
+    smtp_code: Annotated[int, Field(ge=200, le=599)] | None = None
+    operator_evidence: Annotated[str, Field(min_length=1, max_length=512, pattern=r"\S")] | None = (
+        None
+    )
+
+
 class ToolReceipt(Record):
     session_id: RecordID
     run_id: RecordID

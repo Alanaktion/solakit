@@ -81,6 +81,21 @@ max_checks = 300
 # account_id = "0123456789abcdef0123456789abcdef"
 # api_token_env = "CLOUDFLARE_API_TOKEN" # Token with Browser Run - Edit permission.
 
+# Optional single mailbox over implicit TLS. Grant email.search and email.read to read it.
+# SMTP also requires email.send or email.reply grants and matching recipient addresses.
+# [email]
+# imap_host = "mail.example.com"
+# imap_port = 993
+# inbox = "INBOX"
+# username = "sola@example.com"
+# sender = "sola@example.com"
+# password_env = "EMAIL_PASSWORD"
+#
+# [email.smtp]
+# host = "mail.example.com"
+# port = 465
+# recipients = ["operator@example.com"]
+
 # Optional remote MCP servers (Streamable HTTP only). Grant mcp.list and mcp.call.
 # headers_env maps a header name to an environment variable holding its whole value.
 # [mcp_servers.wiki]

@@ -67,7 +67,7 @@ def _document(entry: Entry) -> tuple[str, str, str, str, str]:
 
 
 def _insert(db: sqlite3.Connection, ref: Reference, entry: Entry) -> bool:
-    if entry.kind in ("feed", "feed_item"):
+    if entry.kind in ("feed", "feed_item", "email_send"):
         return False
     db.execute("INSERT INTO refs VALUES (?,?)", (entry.id, ref.model_dump_json()))
     db.execute("INSERT INTO documents VALUES (?,?,?,?,?,?)", (entry.id, *_document(entry)))

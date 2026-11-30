@@ -83,7 +83,7 @@ it is rejected. There are no separate `resources` or `effects` settings. See the
 `files.*` expands to all registered file tools at admission. Use exact names to
 grant a subset.
 
-The other supported top-level keys are tables: `model`, `http`, `memory`, `images`, `blog`, `git`, `letters`, `web_search`, `web_fetch`, `mcp_servers`, `shell`,
+The other supported top-level keys are tables: `model`, `http`, `memory`, `images`, `blog`, `git`, `letters`, `email`, `web_search`, `web_fetch`, `mcp_servers`, `shell`,
 `defaults`, `profiles`, `proactive_budgets` and `background`, described below.
 The example pack's image adapter remains a fixture; the optional built-in image
 service uses the fixed [ComfyUI workflow](image-workflows.md).
@@ -212,6 +212,28 @@ grants can expose the tool on new admissions.
 Changing either field or removing the table revokes the tool from existing
 runs. Cloudflare receives the requested URL, and Solakit stores the URL and
 returned Markdown in regular tool evidence. [Tool contract](contracts/tools.md#webpage-markdown) · [Cloudflare setup](https://developers.cloudflare.com/browser-run/quick-actions/markdown-endpoint/)
+
+## `[email]`
+
+Configure one account, one IMAP inbox, and an optional SMTP submission relay.
+Both connections use verified implicit TLS. Set the named password in the
+runtime environment and grant the desired tools through the profile.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `imap_host` | Required | IMAP hostname. |
+| `imap_port` | `993` | Implicit TLS IMAP port. |
+| `inbox` | `"INBOX"` | Mailbox selected read-only. |
+| `username` | Required | Login shared by IMAP and SMTP. |
+| `sender` | Required | Bare ASCII mailbox address used for outgoing mail. |
+| `password_env` | Required | Environment variable holding the shared password. |
+| `smtp.host` | Required in `[email.smtp]` | SMTP submission hostname. |
+| `smtp.port` | `465` | Implicit TLS SMTP port. |
+| `smtp.recipients` | `[]` | Exact bare addresses permitted for both sends and replies. Domains are matched case-insensitively and local parts are matched as written. |
+
+Omit `[email.smtp]` for a read-only integration. Existing wildcard grants can
+match email tools on new admissions once configured. Changes to email settings
+revoke email access for previously admitted runs. [Email tools](contracts/tools.md#email)
 
 ## `[feeds]`
 

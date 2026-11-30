@@ -17,6 +17,7 @@ from solakit.records import (
     Delegation,
     Delivery,
     DurableEvent,
+    EmailSend,
     FeedItem,
     FeedSubscription,
     ImageGeneration,
@@ -65,6 +66,7 @@ RECORDS: dict[str, type[Record]] = {
     "scheduler": SchedulerControl,
     "image": ImageGeneration,
     "letter_publication": LetterPublication,
+    "email_send": EmailSend,
 }
 SEGMENT = re.compile(r"^[0-9]{8}\.jsonl$")
 
@@ -207,6 +209,7 @@ class Entry(Value):
         "scheduler",
         "image",
         "letter_publication",
+        "email_send",
     ]
     record: dict[str, object]
     event: DurableEvent | None = None
@@ -225,6 +228,7 @@ class Entry(Value):
                 "occurrence",
                 "scheduler",
                 "letter_publication",
+                "email_send",
             )
         ) != (self.event is not None):
             raise ValueError("execution entries require an event; session/legacy entries have none")

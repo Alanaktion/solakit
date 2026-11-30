@@ -18,6 +18,7 @@ from solakit.records import (
     DeliveryState,
     Document,
     DurableEvent,
+    EmailSend,
     ErrorCode,
     Failure,
     FeedItem,
@@ -90,6 +91,7 @@ type StoredRecord = (
     | SchedulerControl
     | ImageGeneration
     | LetterPublication
+    | EmailSend
 )
 
 SCHEMA = """
@@ -133,6 +135,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS feed_item_keys ON entities(
 CREATE INDEX IF NOT EXISTS feed_item_times ON entities(json_extract(body,'$.feed_id'),created_at,id)
  WHERE kind='feed_item' AND NOT json_extract(body,'$.deleted');
 PRAGMA user_version=3;
+"""
+
+EMAIL_SCHEMA = """
+CREATE UNIQUE INDEX IF NOT EXISTS email_message_ids ON entities(json_extract(body,'$.message_id'))
+ WHERE kind='email_send';
+CREATE UNIQUE INDEX IF NOT EXISTS email_pending ON entities(json_extract(body,'$.request_hash'))
+ WHERE kind='email_send' AND json_extract(body,'$.outcome')='pending';
+CREATE UNIQUE INDEX IF NOT EXISTS email_accepted
+ ON entities(json_extract(body,'$.request_hash'),run_id)
+ WHERE kind='email_send' AND json_extract(body,'$.outcome')='accepted';
+PRAGMA user_version=4;
 """
 
 ARCHIVED_SESSIONS = (
@@ -212,12 +225,14 @@ class Store:
                     raise CorruptionError("unversioned operational database")
                 self.db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
                 sync_directory(self.root)
-            elif version not in (1, 2, 3):
+            elif version not in (1, 2, 3, 4):
                 raise CorruptionError("unsupported state schema version")
             if version in (0, 1):
                 self.db.executescript("BEGIN IMMEDIATE;\n" + AUTH_SCHEMA + "\nCOMMIT;")
             if version < 3:
                 self.db.executescript("BEGIN IMMEDIATE;\n" + FEED_SCHEMA + "\nCOMMIT;")
+            if version < 4:
+                self.db.executescript("BEGIN IMMEDIATE;\n" + EMAIL_SCHEMA + "\nCOMMIT;")
             if self.db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise CorruptionError("state integrity check failed")
             # shortcut: check archived payloads on reads/restore; rebuild offline for eager checks.
@@ -401,6 +416,7 @@ class Store:
                 Occurrence,
                 SchedulerControl,
                 LetterPublication,
+                EmailSend,
                 FeedSubscription,
                 FeedItem,
             ),
@@ -613,6 +629,79 @@ class Store:
             ):
                 raise ValueError("Letter publication cannot replace its original allocation")
         self._commit((record,))
+
+    def email_attempt(self, request_hash: str, run_id: str) -> EmailSend | None:
+        row = self.db.execute(
+            "SELECT * FROM entities WHERE kind='email_send' "
+            "AND json_extract(body,'$.request_hash')=? AND run_id=? "
+            "AND json_extract(body,'$.outcome')='accepted' "
+            "UNION ALL SELECT * FROM entities WHERE kind='email_send' "
+            "AND json_extract(body,'$.request_hash')=? "
+            "AND json_extract(body,'$.outcome')='pending' LIMIT 1",
+            (request_hash, run_id, request_hash),
+        ).fetchone()
+        return self._read_row(row, EmailSend) if row is not None else None
+
+    def reserve_email(self, record: EmailSend) -> EmailSend | None:
+        if previous := self.email_attempt(record.request_hash, record.run_id):
+            return previous
+        self.require_local_run(record.run_id)
+        call = self._load("tool", record.tool_call_id, ToolCall)
+        if (
+            call.name not in {"email.send", "email.reply"}
+            or call.run_id != record.run_id
+            or call.origin != record.origin
+            or record.origin != Origin.INTERACTIVE
+            or record.outcome != "pending"
+            or record.smtp_code is not None
+            or record.operator_evidence is not None
+        ):
+            raise ValueError("Email reservation differs from its tool intent")
+        self._commit((record,))
+        return None
+
+    def pending_email(self, message_id: str | None = None) -> list[EmailSend]:
+        if message_id is not None:
+            rows = self.db.execute(
+                "SELECT * FROM entities WHERE kind='email_send' "
+                "AND json_extract(body,'$.message_id')=? "
+                "AND json_extract(body,'$.outcome')='pending'",
+                (message_id,),
+            )
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM entities WHERE kind='email_send' "
+                "AND json_extract(body,'$.outcome')='pending' ORDER BY created_at,id"
+            )
+        return [self._read_row(row, EmailSend) for row in rows]
+
+    def resolve_email(
+        self,
+        message_id: str,
+        *,
+        accepted: bool,
+        smtp_code: int | None = None,
+        operator_evidence: str | None = None,
+    ) -> EmailSend:
+        pending = self.pending_email(message_id)
+        if not pending:
+            raise KeyError("No pending send for this Message-ID")
+        if accepted and operator_evidence is None and smtp_code is None:
+            raise ValueError("SMTP acceptance requires a server response or operator evidence")
+        if operator_evidence is not None and smtp_code is not None:
+            raise ValueError("Email resolution requires one evidence source")
+        if smtp_code is not None and (smtp_code != 250 if accepted else not 400 <= smtp_code < 600):
+            raise ValueError("SMTP status differs from the outcome")
+        record = EmailSend.model_validate(
+            pending[0].model_dump()
+            | {
+                "outcome": "accepted" if accepted else "not_accepted",
+                "smtp_code": smtp_code,
+                "operator_evidence": operator_evidence,
+            }
+        )
+        self._commit((record,))
+        return record
 
     def jobs(self, *, include_deleted: bool = False) -> list[Job]:
         return [

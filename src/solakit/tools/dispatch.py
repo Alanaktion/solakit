@@ -29,6 +29,7 @@ from solakit.sdk import ToolArguments, ToolContext, ToolError, ToolResult
 from solakit.storage.evidence import CorruptionError, StorageError, canonical, digest, read_artifact
 from solakit.storage.search import search
 from solakit.storage.store import Store
+from solakit.tools.email import EmailService
 from solakit.tools.feeds import AcknowledgeFeedItems, ListFeedItems, ListFeeds, ProposeFeed
 from solakit.tools.files import GuardedFiles
 from solakit.tools.mcp import McpCall, McpClient, McpList
@@ -99,6 +100,7 @@ class Dispatcher:
         self.redactor = redactor or Redactor()
         self.web_search = BraveSearch(self.redactor)
         self.web_fetch = CloudflareMarkdown(self.redactor)
+        self.email = EmailService()
         self.mcp = McpClient()
         self.memory: MemoryService | None = None
         self.jobs: JobService | None = None
@@ -805,7 +807,7 @@ class Invocation:
                     }
                 )
                 result["has_more"] = index + 1 < len(items)
-                if self._feed_result_size(result) > profile.budgets.tool_result_bytes:
+                if self.structured_result_size(result) > profile.budgets.tool_result_bytes:
                     shown.pop()
                     result["has_more"] = True
                     break
@@ -831,11 +833,11 @@ class Invocation:
         raise ToolError("Unknown feed operation", ErrorCode.TOOL_DENIED)
 
     @staticmethod
-    def _feed_result_size(result: JsonValue) -> int:
-        return len(receipt_content("succeeded", "none", canonical(result).decode(), None))
+    def structured_result_size(result: JsonValue, effect: str = "none") -> int:
+        return len(receipt_content("succeeded", effect, canonical(result).decode(), None))
 
     def _feed_result(self, result: JsonValue, profile: EffectiveProfile) -> ToolResult:
-        if self._feed_result_size(result) > profile.budgets.tool_result_bytes:
+        if self.structured_result_size(result) > profile.budgets.tool_result_bytes:
             raise ToolError("Feed result budget is too small", ErrorCode.BUDGET_EXCEEDED)
         self.redacted_result = True
         return ToolResult(data=result)

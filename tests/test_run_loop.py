@@ -299,6 +299,11 @@ def test_explicit_status_tool_request(text: str, expected: str) -> None:
         ("Search our conversation for past notes.", {"transcripts.search"}),
         ("Read letters.md.", {"files.read"}),
         ("Read peer letter 001.", {"letters.read"}),
+        ("Read email.read.txt.", {"files.read"}),
+        ("Read feeds.items.", {"feeds.items"}),
+        ("Read this message with email.read.", {"email.read"}),
+        ("Send the message with email.send.", {"email.send"}),
+        ("Reply to it using email.reply.", {"email.reply"}),
         ("Copy draft.bin to backup.bin.", {"files.copy"}),
         ("Move draft.txt to archive/draft.txt.", {"files.rename"}),
         ("Create a new folder named archive.", {"files.mkdir"}),
@@ -338,6 +343,11 @@ def test_explicit_tool_names_resolve_shared_verbs(text: str, expected: set[str])
                 "web.search",
                 "web.fetch",
                 "letters.read",
+                "feeds.items",
+                "email.search",
+                "email.read",
+                "email.send",
+                "email.reply",
             ),
         )
         == expected
