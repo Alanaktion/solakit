@@ -18,7 +18,6 @@ from typing import Any
 import pytest
 from test_tools import Harness, changed, opened
 
-from solakit.adapters.email import MailTransport
 from solakit.config import OperatorConfig, resolve_profile
 from solakit.engine.run_loop import render_receipt
 from solakit.records import ErrorCode, ModelStep, Origin, RunState, ToolReceipt, new_id
@@ -28,6 +27,7 @@ from solakit.storage.store import Store
 from solakit.tools.dispatch import Dispatcher
 from solakit.tools.email.reads import EmailReader
 from solakit.tools.email.repository import EmailRepository
+from solakit.tools.email.transport import MailTransport
 
 LOGIN = "sola@example.test"
 REPLY_TO = "operator@example.test"

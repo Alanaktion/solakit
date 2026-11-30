@@ -4,7 +4,7 @@
 
 An integration builds its handlers once per registry. Email owns its argument
 models, settings validation, availability rules, explicit request names, and
-IMAP operations under `src/solakit/tools/email/`. The application lists the
+its IMAP and SMTP transport (`transport.py`) under `src/solakit/tools/email/`. The application lists the
 integration once in `tools/catalog.py`. The typed operator configuration and
 admission snapshot retain their existing `email` field and serialized shape.
 

@@ -4,8 +4,8 @@ from typing import Annotated
 
 from pydantic import Field, field_validator
 
-from solakit.adapters.email import mailbox_address
 from solakit.records import Origin, Value
+from solakit.tools.email.transport import mailbox_address
 
 EMAIL_READ = frozenset({"email.search", "email.read"})
 EMAIL_WRITE = frozenset({"email.reply", "email.send"})

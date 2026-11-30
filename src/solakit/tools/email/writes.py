@@ -10,16 +10,6 @@ from typing import Annotated
 
 from pydantic import Field, JsonValue
 
-from solakit.adapters.email import (
-    CONTROL,
-    TOTAL_TIMEOUT,
-    Mailbox,
-    MailTransport,
-    Submission,
-    complete_header,
-    mailbox_address,
-    make_message,
-)
 from solakit.records import ErrorCode, new_id
 from solakit.sdk import ToolArguments, ToolError, ToolResult
 from solakit.storage.evidence import canonical, digest
@@ -33,6 +23,16 @@ from solakit.tools.email.reads import (
 from solakit.tools.email.repository import EmailRepository
 from solakit.tools.email.schema import EmailSend
 from solakit.tools.email.settings import EmailSettings
+from solakit.tools.email.transport import (
+    CONTROL,
+    TOTAL_TIMEOUT,
+    Mailbox,
+    MailTransport,
+    Submission,
+    complete_header,
+    mailbox_address,
+    make_message,
+)
 from solakit.tools.integration import EffectContext
 
 ATOM = r"[A-Za-z0-9!#$%&'*+/=?^`{|}~_-]+"

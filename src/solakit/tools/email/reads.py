@@ -13,11 +13,11 @@ from typing import Annotated
 
 from pydantic import Field, JsonValue
 
-from solakit.adapters.email import CONTROL, TOTAL_TIMEOUT, Mailbox, MailTransport
 from solakit.records import ErrorCode
 from solakit.sdk import ToolArguments, ToolError, ToolResult
 from solakit.storage.evidence import canonical, digest
 from solakit.tools.email.settings import EmailSettings
+from solakit.tools.email.transport import CONTROL, TOTAL_TIMEOUT, Mailbox, MailTransport
 from solakit.tools.integration import ReadContext
 
 ID_PATTERN = re.compile(r"([0-9a-f]{64})\.([1-9][0-9]{0,9})\.([1-9][0-9]{0,9})")
