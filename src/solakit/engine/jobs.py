@@ -364,13 +364,20 @@ class JobService:
             raise ValueError("job tools exceed current profile grants")
         roots = selected.workspace_roots
         if job.workspace_roots is not None:
-            roots = tuple(Path(root).expanduser().resolve() for root in job.workspace_roots)
-            if any(
-                not root.is_dir()
-                or not any(root.is_relative_to(r) for r in selected.workspace_roots)
-                for root in roots
-            ):
-                raise ValueError("job roots exceed current profile roots")
+            base = selected.workspace_roots[0] if selected.workspace_roots else Path.cwd()
+            roots = tuple(
+                (base / Path(root).expanduser()).resolve() for root in job.workspace_roots
+            )
+            for raw, root in zip(job.workspace_roots, roots, strict=True):
+                if not root.is_dir() or not any(
+                    root.is_relative_to(r) for r in selected.workspace_roots
+                ):
+                    allowed = ", ".join(map(str, selected.workspace_roots)) or "none"
+                    problem = "is not a directory" if not root.is_dir() else "is outside them"
+                    raise ValueError(
+                        f"job roots exceed current profile roots: {raw!r} resolves to {root}, "
+                        f"which {problem}; profile roots: {allowed}"
+                    )
         else:
             tools -= FILE_MUTATIONS | {"images.generate", "letters.inbox"}
         changes = {"model_calls": 8, "tool_calls": 12, "active_seconds": 600}

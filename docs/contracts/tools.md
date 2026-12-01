@@ -187,6 +187,17 @@ Writes default to no-overwrite; overwrite must be `true`. Existing file modes
 are not preserved when replacing with a new private inode. Both read and write
 are limited to 1 MiB per file.
 
+Every path argument (file tools, `shell.exec` `cwd`, blog `cover_path`) expands a
+leading `~` to the service user's home directory. Relative paths resolve against
+the first effective workspace root. Configured roots are canonical, so an absolute
+path that reaches a root through an alias, such as a symlinked `~/Projects`, macOS
+`/var` or a different letter case, is mapped onto that root by directory identity;
+components below the root are still never followed through symlinks. A refused
+path is reported as `Path refused: <reason>. Requested: ...; resolved: ...;
+workspace roots: ...`, naming the reason (outside the roots, a symbolic-link
+component, a protected path such as the running Solakit source checkout, Git
+metadata, `..`, or a missing component).
+
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
 | `files.append` | `path`, `content` | Append nonempty UTF-8 text exactly as supplied. Creates the file if absent. |

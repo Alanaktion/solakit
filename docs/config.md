@@ -339,7 +339,7 @@ for a child override.
 | Key | Type / effective default | Meaning and constraints |
 | --- | --- | --- |
 | `defaults.extends` | name string: `"default"` | For child profiles, selects the parent. In `[defaults]`, only `"default"` is valid. |
-| `defaults.workspace_roots` | array of path strings: `[]` | Granted existing directories. A runnable profile requires at least one. Child roots must lie within inherited canonical roots. |
+| `defaults.workspace_roots` | array of path strings: `[]` | Granted existing directories. `~` expands and symlinks resolve, so roots are canonical; relative roots resolve against the config file's directory. A runnable profile requires at least one. Child roots must lie within inherited canonical roots. |
 | `defaults.tools` | array of tool grants: `[]` | Exact names or case-sensitive `*` / `?` patterns. Patterns expand against registered built-ins and `tool_modules` tools; exact unregistered names remain inspectable but cannot execute. Child grants must be a subset of inherited grants. |
 | `defaults.memory_mode` | string: `"optional"` | `"off"` disables semantic memory; `"optional"` allows conversation through memory outages; `"required"` fails the run if initial recall is unavailable. Does not enable the service or widen scope. |
 | `defaults.fragments` | array of path strings: `[]` | Ordered operator-owned prompt files. Must exist. Overrides replace the inherited list, preserving order and removing duplicates. |
