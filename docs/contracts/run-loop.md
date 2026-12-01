@@ -77,7 +77,8 @@ turn's context. Previous started turns in the same topic are projected in order;
 queued-cancelled turns are excluded. Ephemeral runs see only their own exchanges.
 Compaction selects one active summary plus the later whole-turn tail, with two recent
 turns preserved. Compaction happens under the same session owner before the first
-conversation step. Context that cannot fit still fails visibly without silent
+conversation step, and mid-turn only when the next request would exceed the
+ceiling. Context that cannot fit still fails visibly without silent
 truncation; see the [context contract](context-compaction.md).
 
 The next conversation request includes accepted steering messages in submission

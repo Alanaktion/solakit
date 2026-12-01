@@ -307,7 +307,7 @@ class RecoveryNote(Record):
     session_id: RecordID
     run_id: RecordID
     model_step_id: RecordID
-    kind: Literal["argument_repair", "schema_disclosure", "narration"]
+    kind: Literal["argument_repair", "schema_disclosure", "narration", "mid_turn_compaction"]
     content: str
 
 

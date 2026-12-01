@@ -12,6 +12,12 @@ The live pinned `Qwen3.6-35B-A3B-mxfp4` advertises `max_model_len=262144` throug
 oMLX `/models`; the default ceiling is deliberately smaller. The advertised window does not verify weights or a tokenizer.
 
 Until a tokenizer is verified, count serialized UTF-8 bytes plus 32 per message.
+Bytes overstate tokens several times, so conversation requests are calibrated when
+the server reported `usage.prompt_tokens` for an earlier request on the same pin
+(this run, else the latest earlier run): start from that count, add the bytes of
+messages and schemas that are new, and credit removed text at half the earlier
+request's average density (no credit if it carried images). The lower of this and
+the byte estimate is used. Summary requests are always byte-counted.
 Reserve the admitted output tokens, 10% of the configured window as safety margin,
 and expected tool-result headroom of `min(tool_result_bytes, window/8)` when tools
 are offered. The headroom is an expectation, not permission to silently trim a
@@ -23,8 +29,24 @@ Before its first conversational model step, a run tries compaction when total
 reserved context exceeds 80% of the ceiling. The hard refusal is 100%. First check
 whether identity, recall, schemas and the current input alone can fit; an oversized
 fixed component fails without attempting to summarize unchanged history. An
-oversized continuation/tool result fails explicitly rather than compacting during
-an active exchange. Inputs and full receipts/artifacts remain retained.
+oversized single tool batch still fails explicitly. Inputs and full
+receipts/artifacts remain retained.
+
+## Mid-turn compaction
+
+Later steps of a turn have no 80% trigger: the reserves are already the margin. A
+non-ephemeral run summarizes only when the next request, with full results, exceeds
+the ceiling. The summary covers the longest prefix of this run's older tool steps
+that fits a summary request (results shortened if needed). The latest tool batch,
+user and steering messages, and earlier attempts of a retry stay as they are. It
+uses the same adapter, permit, deadline and model-call budget.
+
+The reply must be exactly `through_step_id` and a bounded `summary`. One appended
+`mid_turn_compaction` RecoveryNote activates it. No boundary or manifest artifact
+is written. Projection of that run, now and in later turns, shows the summary in
+place of those steps; evidence is unchanged. A failed summary is not retried in
+the run. If summarizing is impossible or not enough, earlier results in the run
+are shortened, and then the run fails with `context_limit`.
 
 ## Safe selection and summary requests
 
@@ -34,7 +56,8 @@ Preserve the two most recent started turns. The eligible prefix ends at a whole
 terminal run; no tool-call/result group is split. Stop before a run with an
 unreceipted call or uncertain effect, retaining it and all later history.
 
-Take the largest oldest prefix that fits a summary request, then repeat if the
+A summary request that does not fit retries with shortened tool results. Take the
+largest oldest prefix that fits a summary request, then repeat if the
 remaining context still needs compaction. A single oldest turn too large for that
 request is explicitly uncompactable. Summary requests use the same pinned adapter,
 inference semaphore, active deadline and admitted/current model-call budget;

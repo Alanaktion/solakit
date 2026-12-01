@@ -3,7 +3,7 @@
 import base64
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
+from typing import Annotated, TypedDict
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, JsonValue
@@ -55,6 +55,14 @@ class PromptTurn(Value):
         return result
 
 
+class Measured(Value):
+    """A sent request and the prompt tokens the server counted for it."""
+
+    prompt_tokens: Annotated[int, Field(gt=0)]
+    messages: tuple[dict[str, JsonValue], ...]
+    tools: tuple[dict[str, JsonValue], ...] = ()
+
+
 class PromptInput(Value):
     at: Timestamp
     input: Message
@@ -72,6 +80,7 @@ class PromptInput(Value):
     disclosure: str = "eager-v1"
     tool_catalog: tuple[str, ...] = ()
     compaction: dict[str, JsonValue] | None = None
+    measured: Measured | None = None
 
 
 class ContextLimit(ValueError):
@@ -279,7 +288,12 @@ def assemble(profile: EffectiveProfile, frozen: PromptInput) -> PreparedPrompt:
     if frozen.stream:
         request["stream_options"] = {"include_usage": True}
     accounting = account(
-        profile, messages, tools, sections, tool_headroom=bool(tools or frozen.tool_catalog)
+        profile,
+        messages,
+        tools,
+        sections,
+        tool_headroom=bool(tools or frozen.tool_catalog),
+        measured=frozen.measured,
     )
     if accounting["total_reserved"] > profile.model_context_tokens:
         raise ContextLimit("estimated context exceeds input/output/tool-result budget")
@@ -318,6 +332,42 @@ def assemble(profile: EffectiveProfile, frozen: PromptInput) -> PreparedPrompt:
     return PreparedPrompt(body=body, manifest=canonical(manifest))
 
 
+def text_only(message: dict[str, JsonValue]) -> tuple[dict[str, JsonValue], int]:
+    """The message without image parts, and how many it had."""
+    parts = message["content"]
+    if not isinstance(parts, list):
+        return message, 0
+    kept: list[JsonValue] = [
+        part for part in parts if not isinstance(part, dict) or part.get("type") != "image_url"
+    ]
+    return message | {"content": kept}, len(parts) - len(kept)
+
+
+def calibrate(
+    measured: Measured, messages: list[dict[str, JsonValue]], tools: list[dict[str, JsonValue]]
+) -> int:
+    """Server-counted tokens for the earlier request, adjusted by what changed since."""
+    removed = list(measured.messages)
+    added = 0
+    for message in messages:
+        if message in removed:
+            removed.remove(message)
+        else:
+            text, images = text_only(message)
+            added += len(canonical(text)) + 32 + 16384 * images
+    if tools != list(measured.tools):
+        added += len(canonical(tools))
+    previous = [text_only(message) for message in measured.messages]
+    credit = 0
+    if not any(images for _, images in previous):
+        size = len(canonical({"messages": [text for text, _ in previous], "tools": measured.tools}))
+        # shortcut: removed text is credited at half the request's average token density,
+        # since per-message counts are unknown; replace with a verified tokenizer.
+        credit = sum(len(canonical(text_only(message)[0])) for message in removed)
+        credit = credit * min(measured.prompt_tokens, size) // (2 * size)
+    return max(0, measured.prompt_tokens + added - credit)
+
+
 def account(
     profile: EffectiveProfile,
     messages: list[dict[str, JsonValue]],
@@ -325,34 +375,32 @@ def account(
     sections: list[dict[str, object]],
     *,
     tool_headroom: bool = True,
+    measured: Measured | None = None,
 ) -> Accounting:
     # shortcut: UTF-8 bytes plus framing is conservative; replace after tokenizer verification.
     components: dict[str, int] = {}
-    messages = [dict(message) for message in messages]
-    image_reserve = 0
-    for message in messages:
-        if isinstance(message["content"], list):
-            parts = message["content"]
-            image_reserve += 16384 * sum(
-                isinstance(part, dict) and part.get("type") == "image_url" for part in parts
-            )
-            message["content"] = [
-                part
-                for part in parts
-                if not isinstance(part, dict) or part.get("type") != "image_url"
-            ]
+    calibrated = None if measured is None else calibrate(measured, messages, tools)
+    stripped = [text_only(message) for message in messages]
+    messages = [message for message, _ in stripped]
+    image_reserve = 16384 * sum(images for _, images in stripped)
     for message, section in zip(messages, sections, strict=True):
         name = str(section["section"])
         components[name] = components.get(name, 0) + len(canonical(message)) + 32
     estimated = (
         len(canonical({"messages": messages, "tools": tools})) + 32 * len(messages) + image_reserve
     )
+    kind = "estimate: UTF-8 bytes plus 32/message; no verified tokenizer"
+    if measured is not None and calibrated is not None and calibrated < estimated:
+        estimated = calibrated
+        kind = (
+            f"estimate: {measured.prompt_tokens} server-counted prompt tokens, "
+            "adjusted by UTF-8 bytes of changes"
+        )
     headroom = min(profile.budgets.tool_result_bytes, profile.model_context_tokens // 8)
     headroom = headroom if tool_headroom else 0
     safety = (profile.model_context_tokens + 9) // 10
     return {
-        "kind": "estimate: UTF-8 bytes plus 32/message; no verified tokenizer"
-        + ("; 16384/image unverified reserve" if image_reserve else ""),
+        "kind": kind + ("; 16384/image unverified reserve" if image_reserve else ""),
         "components": components
         | {
             "tool_schemas": len(canonical(tools)),

@@ -839,9 +839,19 @@ def test_long_runs_shrink_earlier_tool_results(profile: EffectiveProfile) -> Non
 
     async def scenario() -> None:
         budgets = profile.budgets.model_copy(update={"tool_result_bytes": 8192})
+        steps = 0
+
+        async def respond(body: dict[str, Any]) -> bytes:
+            nonlocal steps
+            # An unusable mid-turn summary falls back to shortening earlier results.
+            if any("through_step_id" in m["content"] for m in body["messages"][-2:]):
+                return wire(reply("not a summary"))
+            steps += 1
+            return wire(reply("", calls=[call("test.big")]) if steps <= 4 else reply("Done."))
+
         app, requests = harness(
             profile.model_copy(update={"budgets": budgets}),
-            [*(reply("", calls=[call("test.big")]) for _ in range(4)), reply("Done.")],
+            respond,
             (Tool("test.big", "Large result", ToolArguments, big),),
         )
         await app.start()

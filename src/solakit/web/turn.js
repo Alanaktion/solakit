@@ -348,7 +348,8 @@ class SolaTurn extends SolaElement {
       if (kind === 'delivery')
         entries.push({ ...entry, tone: tone(r.state), name: 'Scheduled message', state: r.state });
       if (kind === 'recovery')
-        entries.push({ ...entry, tone: 'info', name: 'Recovery note', output: r.content });
+        entries.push({ ...entry, tone: 'info', output: r.content,
+          name: r.kind === 'mid_turn_compaction' ? 'Earlier steps summarized' : 'Recovery note' });
       if (kind === 'model' && r.purpose === 'vision')
         entries.push({
           ...entry,

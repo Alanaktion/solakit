@@ -11,9 +11,15 @@ from test_run_loop import call, harness, reply, wire
 from solakit.adapters.memory import MemoryService
 from solakit.adapters.model import ModelError, ModelResult
 from solakit.config import EffectiveProfile
-from solakit.engine.compaction import INSTRUCTIONS, active_boundary, manifest_for, select
+from solakit.engine.compaction import (
+    FOLD_INSTRUCTIONS,
+    INSTRUCTIONS,
+    active_boundary,
+    manifest_for,
+    select,
+)
 from solakit.engine.prompts import PreparedPrompt
-from solakit.engine.run_loop import records
+from solakit.engine.run_loop import project_run, records
 from solakit.records import (
     ErrorCode,
     Failure,
@@ -664,6 +670,102 @@ def test_uncompactable_context_fails_without_model_loop(
             outcome = await context.runs.wait(run.id, timeout=5)
             assert outcome.reason and outcome.reason.code == ErrorCode.CONTEXT_LIMIT
             assert not requests and active_boundary(context.store, session.id) is None
+        finally:
+            await context.stop()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_mid_turn_compaction_summarizes_older_steps(profile: EffectiveProfile, valid: bool) -> None:
+    async def big(context: ToolContext, args: ToolArguments) -> ToolResult:
+        return ToolResult(data="x" * 5000)
+
+    async def scenario() -> None:
+        steps = 0
+
+        async def respond(body: dict[str, Any]) -> bytes:
+            nonlocal steps
+            if any(m["content"] == FOLD_INSTRUCTIONS for m in body["messages"]):
+                source = json.loads(
+                    next(m["content"] for m in body["messages"] if m["role"] == "user")
+                )
+                if not valid:
+                    return wire(reply("not JSON"))
+                value = {"through_step_id": source["through_step_id"], "summary": "Read big."}
+                return wire(reply(canonical(value).decode()))
+            steps += 1
+            return wire(reply("", calls=[call("big")]) if steps <= 3 else reply("Done."))
+
+        context, requests = harness(
+            compact_profile(profile), respond, (Tool("big", "Large", ToolArguments, big),)
+        )
+        await context.start()
+        assert context.store and context.runs
+        try:
+            session = context.store.create_session()
+            run = context.runs.submit(
+                session.id, profile=context.profile, content="Use big.", request_id=new_id()
+            )
+            outcome = await context.runs.wait(run.id, timeout=5)
+            # Without a summary these three results cannot fit even when shortened.
+            if valid:
+                assert outcome.state == RunState.COMPLETED, outcome.reason
+            else:
+                assert outcome.reason and outcome.reason.code == ErrorCode.CONTEXT_LIMIT
+            summaries = [
+                body
+                for body in requests
+                if any(m["content"] == FOLD_INSTRUCTIONS for m in body["messages"])
+            ]
+            assert summaries if valid else len(summaries) == 1
+            if valid:
+                final = requests[-1]["messages"]
+                assert any("Read big." in m["content"] for m in final)
+                assert sum(m["role"] == "tool" for m in final) < 3
+            # Later turns see the same projection; every receipt is retained.
+            turns = project_run(context.store, run.id, 65536)
+            assert any("Read big." in turn.content for turn in turns) == valid
+            source = records(context.store, run.id)
+            receipts = sum(isinstance(r, ToolReceipt) for r in source)
+            assert receipts == (3 if valid else 2)
+        finally:
+            await context.stop()
+
+    asyncio.run(scenario())
+
+
+def test_server_token_count_avoids_early_compaction(profile: EffectiveProfile) -> None:
+    async def big(context: ToolContext, args: ToolArguments) -> ToolResult:
+        return ToolResult(data="x" * 5000)
+
+    async def scenario() -> None:
+        steps = 0
+
+        async def respond(body: dict[str, Any]) -> bytes:
+            nonlocal steps
+            assert not any(m["content"] == FOLD_INSTRUCTIONS for m in body["messages"])
+            steps += 1
+            data = wire(reply("", calls=[call("big")]) if steps <= 3 else reply("Done."))
+            usage = canonical({"choices": [], "usage": {"prompt_tokens": 500}})
+            return data.replace(b"data: [DONE]", b"data: " + usage + b"\n\ndata: [DONE]")
+
+        context, requests = harness(
+            compact_profile(profile), respond, (Tool("big", "Large", ToolArguments, big),)
+        )
+        await context.start()
+        assert context.store and context.runs
+        try:
+            session = context.store.create_session()
+            for content in ("Use big.", "Continue."):
+                run = context.runs.submit(
+                    session.id, profile=context.profile, content=content, request_id=new_id()
+                )
+                outcome = await context.runs.wait(run.id, timeout=5)
+                assert outcome.state == RunState.COMPLETED, outcome.reason
+            results = [m["content"] for m in requests[-1]["messages"] if m["role"] == "tool"]
+            assert len(results) == 3 and not any("truncated" in r for r in results)
+            assert active_boundary(context.store, session.id) is None
         finally:
             await context.stop()
 

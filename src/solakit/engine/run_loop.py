@@ -14,7 +14,14 @@ from solakit.adapters.model import ModelAdapter, ModelError
 from solakit.config import ConfigError, EffectiveProfile, restrict_to_admission
 from solakit.engine.compaction import Compactor, select
 from solakit.engine.lineage import current_run, deny_autonomous_successor
-from solakit.engine.prompts import ContextLimit, PreparedPrompt, PromptInput, PromptTurn, assemble
+from solakit.engine.prompts import (
+    ContextLimit,
+    Measured,
+    PreparedPrompt,
+    PromptInput,
+    PromptTurn,
+    assemble,
+)
 from solakit.records import (
     DELEGATION_TOOLS,
     DOCUMENT_TEXT_BYTES,
@@ -38,7 +45,13 @@ from solakit.records import (
     utc_now,
 )
 from solakit.sdk import ToolError
-from solakit.storage.evidence import StorageError, canonical, digest
+from solakit.storage.evidence import (
+    StorageError,
+    canonical,
+    checked_json,
+    digest,
+    read_artifact,
+)
 from solakit.storage.store import Store
 from solakit.storage.uploads import Uploads
 from solakit.tools.catalog import INTEGRATIONS
@@ -225,6 +238,34 @@ def records(store: Store, run_id: str) -> list[Record]:
     return result
 
 
+def measurement(store: Store, run_id: str, model: str) -> Measured | None:
+    """The run's latest conversation request that the server counted tokens for."""
+    for step in reversed(records(store, run_id)):
+        if (
+            isinstance(step, ModelStep)
+            and step.purpose == "conversation"
+            and step.model == model
+            and step.request_id
+            and step.usage
+        ):
+            tokens = step.usage.get("prompt_tokens")
+            if type(tokens) is not int or tokens <= 0:
+                continue
+            request = store._load("request", step.request_id, ModelRequest)
+            body = checked_json(read_artifact(store.root, request.body))
+            assert isinstance(body, dict)
+            return Measured.model_validate_json(
+                canonical(
+                    {
+                        "prompt_tokens": tokens,
+                        "messages": body["messages"],
+                        "tools": body.get("tools", []),
+                    }
+                )
+            )
+    return None
+
+
 def project_run(
     store: Store, run_id: str, cap: int, older_cap: int | None = None
 ) -> tuple[PromptTurn, ...]:
@@ -254,8 +295,40 @@ def project_run(
             last_steering = position
             if request_id:
                 steered_requests.add(request_id)
+    # A mid-turn summary stands in for every conversation step through the one it names.
+    fold = next(
+        (
+            r
+            for r in reversed(source)
+            if isinstance(r, RecoveryNote) and r.kind == "mid_turn_compaction"
+        ),
+        None,
+    )
+    folded = next((i for i, r in enumerate(source) if fold and r.id == fold.model_step_id), -1)
+    summarized = False
     turns = []
     for position, record in enumerate(source):
+        if (
+            fold
+            and position <= folded
+            and (
+                isinstance(record, RecoveryNote)
+                or (isinstance(record, ModelStep) and record.purpose == "conversation")
+            )
+        ):
+            if not summarized and isinstance(record, ModelStep):
+                summarized = True
+                turns.append(
+                    PromptTurn(
+                        source_id=fold.id,
+                        session_id=fold.session_id,
+                        role="assistant",
+                        content="Summary of my earlier steps in this task:\n" + fold.content,
+                    )
+                )
+            continue
+        if isinstance(record, RecoveryNote) and record.kind == "mid_turn_compaction":
+            continue
         if isinstance(record, Message) and record.role == "user":
             turns.append(
                 PromptTurn(
@@ -1061,6 +1134,14 @@ class RunLoop:
             report_only = child_calls > 0 and index + child_calls == profile.budgets.model_calls
             return profile, report_only
 
+        measured = None
+        if selection:
+            for earlier_run in reversed([*selection.runs, *chain[:-1]]):
+                if measured := measurement(self.store, earlier_run.id, admitted.model_pin):
+                    break
+        compactor = Compactor(self.store, self.model, current)
+        fold_failed = False
+
         def freeze(profile: EffectiveProfile, report_only: bool) -> PromptInput:
             nonlocal selection
             if selection and selection.result_cap != profile.budgets.tool_result_bytes:
@@ -1073,6 +1154,7 @@ class RunLoop:
                 continuation=projected[1:],
                 enable_thinking=False,
                 recall=recall if profile.memory_mode != "off" else None,
+                measured=measured,
                 tools=self.dispatcher.registry.visible(eligible, deferred=hidden),
                 tool_catalog=tuple(sorted(hidden & eligible)),
                 disclosure="deferred-experiment-v1" if self.deferred else "eager-v1",
@@ -1097,13 +1179,27 @@ class RunLoop:
             profile, report_only = model_profile()
             frozen = freeze(profile, report_only)
             if index == first_index and selection and selection.runs:
-                prompt, index, selection = await Compactor(self.store, self.model, current).prepare(
+                prompt, index, selection = await compactor.prepare(
                     profile, run, frozen, index, selection
                 )
                 if index != first_index:
                     # Summary inference yielded control. Recheck grants and budgets before chat.
                     continue
             else:
+                if selection and not fold_failed:
+                    try:
+                        assemble(profile, selection.apply(frozen))
+                    except ContextLimit:
+                        spent = index
+                        async with asyncio.timeout(
+                            profile.budgets.active_seconds
+                            - (asyncio.get_running_loop().time() - started)
+                        ):
+                            index, done_folding = await compactor.fold(profile, run, user, index)
+                        if index != spent:
+                            fold_failed = not done_folding
+                            # Summary inference yielded control. Recheck before chat.
+                            continue
                 prompt = fit(profile, frozen)
 
             refreshed = False
@@ -1124,12 +1220,13 @@ class RunLoop:
                         prompt, run, index, refresh_prompt=refresh_prompt if steerable else None
                     )
             except ContextLimit:
-                if refreshed and index == first_index and selection and selection.runs:
+                if refreshed and selection and (index != first_index or selection.runs):
                     # Compaction can take inference too, so retry outside the permit.
                     continue
                 raise
             index += 1
             step = result.step
+            measured = measurement(self.store, run.id, admitted.model_pin) or measured
             if latest_steering() != steering and (
                 step.failure is None or step.failure.code == ErrorCode.INVALID_MODEL_RESPONSE
             ):

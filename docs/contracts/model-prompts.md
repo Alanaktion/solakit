@@ -146,6 +146,7 @@ Context accounting estimates usage from serialized UTF-8 bytes plus 32 per
 message, the admitted output reserve, a 10% safety margin, and tool-result
 headroom capped at window/8 when tools are offered. Actual continuations are rechecked. Requests
 exceeding `model.context_tokens` fail with an explicit context-limit outcome.
+Server-reported prompt tokens from an earlier request calibrate the input estimate.
 These remain labelled estimates. The run service can select a durable summary
 and whole-turn tail before inference; the assembler never trims supplied context.
 See the [context/manifest contract](context-compaction.md).
