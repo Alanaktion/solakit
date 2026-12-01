@@ -52,6 +52,16 @@ contains fixed run/session/origin/mode, guarded files, scoped services, and effe
 markers. It expires when its call finishes, including after failure/cancellation;
 a retained old context cannot act under a later call's authority.
 
+An optional `describe` callable receives the validated arguments and returns one
+short line saying what the call does, such as a path, query or `$ command`. It is
+display-only: operator views derive it from the recorded arguments when serving
+run records (`describe` on a `tool` record), collapse it to one bounded line, and
+never feed it back to the model. Return an empty string to show the tool name
+alone. Tools without a describer, recorded arguments that no longer validate, a
+describer that raises, and tools that are no longer registered fall back to up to
+three scalar arguments as `key=value`. Built-in tools and integrations
+(`ReadTool`, `EffectTool`, `WorkspaceTool`) accept the same field.
+
 Trusted Python packs run as the operator. They can import `os`, open sockets, or
 bypass services directly: **this SDK is not an OS sandbox against malicious pack
 code**. Install only trusted packages. Operator grants constrain the dispatcher

@@ -64,12 +64,13 @@ async function reconcile(event, current) {
 
 function resultContent(entry) {
   const current = view;
-  const { name, state, summary, truncated, body, runId, references, related } = entry;
+  const { name, activity, state, summary, truncated, body, runId, references, related } = entry;
   const selected = references?.find((reference) => reference.path === current.imagePath);
   const previews = selected
     ? [selected, ...references.filter((reference) => reference !== selected)]
     : references;
   return html`
+    ${activity ? html`<p class="result-activity"><code>${activity}</code></p>` : nothing}
     ${state || summary ? html`<p class="result-status" role="status">
       ${[state, summary].filter(Boolean).join(' · ')}
     </p>` : nothing}

@@ -1843,8 +1843,11 @@ try {
       .some((img) => img.naturalWidth));
     assert.deepEqual(requests, ['?thumbnail=true']);
     for (const label of [
-      'files.search · succeeded · 3 matches · truncated',
-      'files.write · succeeded · Wrote notes.md',
+      // Described successes show the call's input; the state stays in screen-reader text.
+      'files.list ~/workspace/notes/ · succeeded · 2 entries',
+      'shell.exec $ git -C repo status --short · succeeded',
+      'files.search “TODO” in fixture/ · succeeded · 3 matches · truncated',
+      'files.write fixture/notes.md · succeeded · Wrote notes.md',
       'fixture.failed · failed · Could not read fixture output',
       'fixture.denied · denied · Permission denied',
       'fixture.cancelled · cancelled · Tool execution cancelled',

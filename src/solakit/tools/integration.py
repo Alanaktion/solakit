@@ -37,6 +37,7 @@ class ReadTool[A: ToolArguments]:
     trim: Callable[[JsonValue, Callable[[], bool]], None] | None = None
     consequential: ClassVar[bool] = False
     origins: frozenset[Origin] = frozenset(Origin)
+    describe: Callable[[A], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,7 @@ class EffectTool[A: ToolArguments, R]:
     handler: Callable[[EffectContext, A, R], Awaitable[ToolResult]]
     repository: Callable[[Store], R]
     origins: frozenset[Origin]
+    describe: Callable[[A], str] | None = None
     consequential: ClassVar[bool] = True
 
 
@@ -85,6 +87,7 @@ class WorkspaceTool[A: ToolArguments]:
     handler: Callable[[WorkspaceContext, A], Awaitable[ToolResult]]
     consequential: bool = False
     origins: frozenset[Origin] = frozenset(Origin)
+    describe: Callable[[A], str] | None = None
 
 
 type RegisteredTool = Tool[Any] | ReadTool[Any] | EffectTool[Any, Any] | WorkspaceTool[Any]

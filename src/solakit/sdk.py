@@ -113,3 +113,6 @@ class Tool[A: ToolArguments]:
     handler: Callable[[ToolContext, A], Awaitable[ToolResult]]
     consequential: bool = False
     origins: frozenset[Origin] = frozenset(Origin)
+    # One short line for operator views, such as a path, query or command, built from
+    # validated arguments. Without it, views show a compact rendering of scalar arguments.
+    describe: Callable[[A], str] | None = None

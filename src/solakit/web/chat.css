@@ -574,6 +574,11 @@ summary {
 .work-row > span {
   flex: 1 1 12rem;
 }
+.tool-activity {
+  color: var(--ink);
+  padding: 0 4px;
+  border-radius: 4px;
+}
 .work + .message,
 .message + .work {
   margin-top: 8px;

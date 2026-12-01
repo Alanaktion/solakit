@@ -1,6 +1,7 @@
 """Initial tools: thin calls into guarded application services."""
 
 import secrets
+from collections.abc import Callable
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -8,6 +9,7 @@ from pydantic import Field
 from solakit.records import RecordID
 from solakit.sdk import Origin, Tool, ToolArguments, ToolContext, ToolError, ToolResult
 from solakit.tools.catalog import INTEGRATIONS
+from solakit.tools.describe import clip, command, directory, first_line, quoted
 from solakit.tools.feeds import FEED_TOOLS
 from solakit.tools.git import GitDiff, GitPublish, GitTarget, run_git
 from solakit.tools.integration import RegisteredTool
@@ -233,7 +235,12 @@ async def remember(context: ToolContext, args: Note) -> ToolResult:
     return ToolResult(data=context.services.remember(args.content))
 
 
-def job_tool[A: ToolArguments](action: str, description: str, arguments: type[A]) -> Tool[A]:
+def job_tool[A: ToolArguments](
+    action: str,
+    description: str,
+    arguments: type[A],
+    describe: Callable[[A], str] | None = None,
+) -> Tool[A]:
     async def handle(context: ToolContext, args: A) -> ToolResult:
         values = args.model_dump(mode="json", exclude_unset=action == "update")
         return ToolResult(data=context.services.jobs(action, values))
@@ -245,7 +252,23 @@ def job_tool[A: ToolArguments](action: str, description: str, arguments: type[A]
         handle,
         consequential=action != "list",
         origins=frozenset(Origin) if action == "list" else frozenset({Origin.INTERACTIVE}),
+        describe=describe,
     )
+
+
+def describe_grep(args: GrepFiles) -> str:
+    scope = directory(args.path) if args.glob == "**/*" else f"{directory(args.path)}{args.glob}"
+    return f"/{clip(args.pattern, 80)}/ in {scope}"
+
+
+def describe_job_update(args: JobUpdate) -> str:
+    changed = sorted(args.model_fields_set - {"job_id"})
+    return f"{args.job_id} ({', '.join(changed)})" if changed else args.job_id
+
+
+def describe_publish(args: GitPublish) -> str:
+    files = "1 file" if len(args.paths) == 1 else f"{len(args.paths)} files"
+    return f"{args.repository} · {first_line(args.message)} ({files})"
 
 
 TOOLS = (
@@ -259,6 +282,7 @@ TOOLS = (
         Delegate,
         delegate,
         origins=frozenset({Origin.INTERACTIVE}),
+        describe=lambda args: clip(args.task),
     ),
     Tool(
         "delegate.continue",
@@ -268,38 +292,50 @@ TOOLS = (
         ContinueDelegation,
         delegate,
         origins=frozenset({Origin.INTERACTIVE}),
+        describe=lambda args: clip(args.task),
     ),
     Tool(
         "files.list",
         "List a granted workspace directory; bounded, no symlinks.",
         ListFiles,
         list_files,
+        describe=lambda args: directory(args.path),
     ),
     Tool(
         "files.search",
         "Search literal UTF-8 text under a granted directory.",
         SearchFiles,
         search_files,
+        describe=lambda args: f"{quoted(args.query)} in {directory(args.path)}",
     ),
     Tool(
         "files.glob",
         "Find workspace files by relative glob pattern. Use ** for recursive matching.",
         GlobFiles,
         glob_files,
+        describe=lambda args: f"{args.pattern} in {directory(args.path)}",
     ),
     Tool(
         "files.grep",
         "Search a workspace file or directory with a line regex, context, and a file glob.",
         GrepFiles,
         grep_files,
+        describe=describe_grep,
     ),
-    Tool("files.read", "Read a UTF-8 file in a granted workspace.", Read, read),
+    Tool(
+        "files.read",
+        "Read a UTF-8 file in a granted workspace.",
+        Read,
+        read,
+        describe=lambda args: args.path,
+    ),
     Tool(
         "files.write",
         "Atomically write UTF-8; existing files require overwrite=true.",
         Write,
         write,
         True,
+        describe=lambda args: args.path,
     ),
     Tool(
         "files.append",
@@ -307,6 +343,7 @@ TOOLS = (
         Append,
         append,
         consequential=True,
+        describe=lambda args: args.path,
     ),
     Tool(
         "files.edit",
@@ -314,6 +351,7 @@ TOOLS = (
         Edit,
         edit,
         consequential=True,
+        describe=lambda args: args.path,
     ),
     Tool(
         "files.copy",
@@ -321,6 +359,7 @@ TOOLS = (
         Transfer,
         copy_file,
         consequential=True,
+        describe=lambda args: f"{args.source} → {args.destination}",
     ),
     Tool(
         "files.rename",
@@ -328,6 +367,7 @@ TOOLS = (
         Transfer,
         rename_file,
         consequential=True,
+        describe=lambda args: f"{args.source} → {args.destination}",
     ),
     Tool(
         "files.mkdir",
@@ -335,6 +375,7 @@ TOOLS = (
         Read,
         make_directory,
         consequential=True,
+        describe=lambda args: directory(args.path),
     ),
     Tool(
         "files.delete",
@@ -342,6 +383,7 @@ TOOLS = (
         Read,
         delete_file,
         consequential=True,
+        describe=lambda args: args.path,
     ),
     Tool(
         "images.generate",
@@ -349,14 +391,22 @@ TOOLS = (
         GenerateImage,
         generate_image,
         True,
+        describe=lambda args: f"{args.width}×{args.height} · {clip(args.prompt, 120)}",
     ),
-    Tool("transcripts.search", "Search permitted conversation evidence.", Query, transcripts),
+    Tool(
+        "transcripts.search",
+        "Search permitted conversation evidence.",
+        Query,
+        transcripts,
+        describe=lambda args: quoted(args.query),
+    ),
     Tool(
         "mcp.list",
         "List tools offered by a configured MCP server, with their input schemas. "
         "Pass nextCursor back as cursor for more.",
         McpList,
         mcp,
+        describe=lambda args: args.server,
     ),
     Tool(
         "mcp.call",
@@ -365,18 +415,21 @@ TOOLS = (
         McpCall,
         mcp,
         consequential=True,
+        describe=lambda args: f"{args.server} · {args.tool}",
     ),
     Tool(
         "git.status",
         "List checkout branch and changed filenames for a configured alias.",
         GitTarget,
         run_git,
+        describe=lambda args: args.repository,
     ),
     Tool(
         "git.diff",
         "Read bounded tracked changes against HEAD for a configured checkout alias.",
         GitDiff,
         run_git,
+        describe=lambda args: f"{args.repository} -- {args.path}" if args.path else args.repository,
     ),
     Tool(
         "git.pull",
@@ -385,6 +438,7 @@ TOOLS = (
         run_git,
         True,
         frozenset({Origin.INTERACTIVE}),
+        describe=lambda args: args.repository,
     ),
     Tool(
         "git.publish",
@@ -393,6 +447,7 @@ TOOLS = (
         run_git,
         True,
         frozenset({Origin.INTERACTIVE}),
+        describe=describe_publish,
     ),
     Tool(
         "letters.inbox",
@@ -402,6 +457,7 @@ TOOLS = (
         run_letters,
         True,
         frozenset({Origin.INTERACTIVE, Origin.SCHEDULED}),
+        describe=lambda args: "latest" if args.after < 0 else f"after #{args.after}",
     ),
     Tool(
         "letters.read",
@@ -410,6 +466,7 @@ TOOLS = (
         ReadLetter,
         run_letters,
         origins=frozenset({Origin.INTERACTIVE, Origin.SCHEDULED, Origin.DELEGATED}),
+        describe=lambda args: f"#{args.number}",
     ),
     Tool(
         "letters.send",
@@ -418,6 +475,7 @@ TOOLS = (
         run_letters,
         True,
         frozenset({Origin.INTERACTIVE}),
+        describe=lambda args: first_line(args.body),
     ),
     Tool(
         "letters.reply",
@@ -427,6 +485,7 @@ TOOLS = (
         run_letters,
         True,
         frozenset({Origin.INTERACTIVE}),
+        describe=lambda args: f"re #{args.reply_to} · {first_line(args.body)}",
     ),
     Tool(
         "shell.exec",
@@ -435,6 +494,7 @@ TOOLS = (
         run_shell,
         True,
         frozenset({Origin.INTERACTIVE}),
+        describe=lambda args: command(args.argv, args.cwd),
     ),
     Tool("runtime.status", "Inspect this run and local service status.", ToolArguments, status),
     Tool(
@@ -443,8 +503,15 @@ TOOLS = (
         Note,
         remember,
         True,
+        describe=lambda args: clip(args.content),
     ),
-    Tool("memory.recall", "Recall scoped semantic memory, when available.", Query, memory),
+    Tool(
+        "memory.recall",
+        "Recall scoped semantic memory, when available.",
+        Query,
+        memory,
+        describe=lambda args: quoted(args.query),
+    ),
     job_tool("list", "List this topic's jobs.", ToolArguments),
     job_tool(
         "follow_up",
@@ -455,41 +522,49 @@ TOOLS = (
         "including which offset during a repeated hour, is unresolved. Confirm the accepted "
         "due_at and job_id from the receipt.",
         JobFollowUp,
+        lambda args: f"{clip(args.at, 40)} · {clip(args.task, 100)}",
     ),
     job_tool(
         "create",
         "Create a bound job; disabled unless explicitly enabled.",
         JobCreate,
+        lambda args: f"{clip(args.schedule, 40)} · {clip(args.task, 100)}",
     ),
     job_tool(
         "update",
         "Edit a job or toggle automatic wake-ups. Consumed one-shots need a new future schedule.",
         JobUpdate,
+        describe_job_update,
     ),
     job_tool(
         "pause",
         "Disable automatic wake-ups for a bound job.",
         JobTarget,
+        lambda args: args.job_id,
     ),
     job_tool(
         "resume",
         "Enable automatic wake-ups for a bound job.",
         JobTarget,
+        lambda args: args.job_id,
     ),
     job_tool(
         "run_now",
         "Run a job now even if its schedule is off. Requires a stable request ID and no overlap.",
         JobRun,
+        lambda args: args.job_id,
     ),
     job_tool(
         "delete",
         "Tombstone a bound job.",
         JobTarget,
+        lambda args: args.job_id,
     ),
     job_tool(
         "pause_all",
         "Set the durable global background pause.",
         JobPauseAll,
+        lambda args: "pause all" if args.paused else "resume all",
     ),
 )
 

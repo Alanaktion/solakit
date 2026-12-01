@@ -97,6 +97,8 @@ function toolEntry({ call, receipt, image, delegation }, running) {
     runId: first.record.run_id,
     sequence: first.sequence,
     name,
+    // What the call does, described by its tool from the recorded input.
+    activity: short(call?.describe, 200),
     state: state + (r?.effect === 'uncertain' ? ' · effect uncertain' : ''),
     tone: state === 'no receipt' ? 'warn' : tone(state),
     working: state === 'working',
@@ -218,7 +220,13 @@ class SolaTurn extends SolaElement {
     renderTemplate(
       html`<div class="work-row" data-tone=${entry.tone}>
         <sola-icon class="status-icon" name=${toneIcons[entry.tone]}></sola-icon>
-        <span><strong>${entry.name}</strong>${entry.state ? ` · ${entry.state}` : ''}
+        <span><strong>${entry.name}</strong>${entry.activity
+            ? html` <code class="tool-activity">${entry.activity}</code>` : nothing}${
+          // A described success reads as the description alone; the icon and the
+          // screen-reader text still carry the state.
+          entry.activity && entry.state === 'succeeded'
+            ? html`<span class="sr-only"> · succeeded</span>`
+            : entry.state ? ` · ${entry.state}` : ''}
           ${entry.summary ? ` · ${entry.summary}` : ''}
           ${entry.truncated ? ' · truncated' : ''}</span>
         ${entry.references?.filter((reference) => reference.media_type === 'image/png')

@@ -21,7 +21,15 @@ from solakit.api import create_app
 from solakit.api.auth import COOKIE, AuthService
 from solakit.api.client import MAX_STREAMS, PAGE_BYTES, ClientService
 from solakit.config import EffectiveProfile, HTTPSettings
-from solakit.records import DOCUMENT_TEXT_BYTES, Message, Origin, RunState, SessionMode, new_id
+from solakit.records import (
+    DOCUMENT_TEXT_BYTES,
+    Message,
+    Origin,
+    RunState,
+    SessionMode,
+    ToolCall,
+    new_id,
+)
 from solakit.runtime import compose
 from solakit.storage.evidence import canonical
 
@@ -1158,15 +1166,25 @@ def test_artifact_integrity_and_bounded_record_pages(client: TestClient, app: Fa
         store = app.state.context.store
         raw = b"synthetic model response"
         artifact = Artifact.model_validate(store.artifact(new_id(), raw))
+        step = ModelStep(
+            origin=Origin.INTERACTIVE,
+            session_id=session,
+            run_id=run,
+            index=99,
+            model="fixture-qwen",
+            content="x" * 100000,
+            response=artifact,
+        )
+        store.append(step)
         store.append(
-            ModelStep(
+            ToolCall(
                 origin=Origin.INTERACTIVE,
                 session_id=session,
                 run_id=run,
-                index=99,
-                model="fixture-qwen",
-                content="x" * 100000,
-                response=artifact,
+                model_step_id=step.id,
+                provider_tool_call_id="call_describe",
+                name="shell.exec",
+                arguments={"argv": ["git", "status", "--short"], "cwd": "repo"},
             )
         )
         for _ in range(20):
@@ -1184,6 +1202,8 @@ def test_artifact_integrity_and_bounded_record_pages(client: TestClient, app: Fa
     response = client.get(f"/api/v1/runs/{run}/records?limit=100")
     assert len(response.content) <= PAGE_BYTES + 2048
     items = response.json()["items"]
+    described = next(item for item in items if item["kind"] == "tool")
+    assert described["describe"] == "repo $ git status --short"
     large = next(item for item in items if item["truncated"])
     assert large["record"]["artifacts"]["response"]["sha256"]
     assert len(items) < 25
