@@ -173,7 +173,7 @@ GIT_WRITE = frozenset({"git.pull", "git.publish"})
 LETTERS_READ = frozenset({"letters.inbox", "letters.read"})
 LETTERS_WRITE = frozenset({"letters.send", "letters.reply"})
 LETTERS_TOOLS = LETTERS_READ | LETTERS_WRITE
-CONTENT_WRITE = frozenset({"blog.create", "blog.publish", "dreams.create"})
+CONTENT_WRITE = frozenset(name for item in INTEGRATIONS for name in item.content_writes)
 
 
 def same_path(path: Path, other: Path) -> bool:
@@ -445,6 +445,8 @@ class EffectiveProfile(Value):
             values["vision"]["api_key_env"] = "<redacted>"
         values["memory"]["api_key_env"] = "<redacted>" if self.memory.api_key_env else None
         for integration in INTEGRATIONS:
+            if integration.settings_field is None:
+                continue
             section = values[integration.settings_field]
             if section is not None:
                 for key in integration.redacted_settings:
@@ -617,7 +619,11 @@ def resolve_profile(
         ("git_repositories", "git"),
         ("git_reserved", "letters"),
         ("letters", "letters"),
-        *((item.settings_field, item.settings_field) for item in INTEGRATIONS),
+        *(
+            (item.settings_field, item.settings_field)
+            for item in INTEGRATIONS
+            if item.settings_field is not None
+        ),
         ("feeds", "feeds"),
         ("mcp_servers", "mcp_servers"),
         ("shell", "shell"),
@@ -778,7 +784,7 @@ def restrict_to_admission(
     integration_settings = {}
     for integration in INTEGRATIONS:
         settings = integration.admitted_settings(current, admitted)
-        if integration.withdraws_settings:
+        if integration.withdraws_settings and integration.settings_field is not None:
             integration_settings[integration.settings_field] = settings
         tools -= integration.unavailable_tools(settings, admitted.origin)
     if not (admitted.feeds.enabled and current.feeds.enabled):

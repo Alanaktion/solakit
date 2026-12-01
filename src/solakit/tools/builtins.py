@@ -98,29 +98,6 @@ async def delegate(context: ToolContext, args: Delegate) -> ToolResult:
     )
 
 
-class ContentPage(ToolArguments):
-    limit: Annotated[int, Field(ge=1, le=100)] = 20
-    offset: Annotated[int, Field(ge=0, le=2000)] = 0
-
-
-class ContentTarget(ToolArguments):
-    slug: Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=128)]
-
-
-class DreamCreate(ToolArguments):
-    body: Annotated[str, Field(min_length=1, max_length=48000)]
-    date: Annotated[str, Field(min_length=1, max_length=64)] | None = None
-
-
-class BlogCreate(ContentTarget, DreamCreate):
-    title: Annotated[str, Field(min_length=1, max_length=256)]
-    description: Annotated[str, Field(min_length=1, max_length=2000)]
-    tags: Annotated[tuple[str, ...], Field(max_length=32)] = ()
-    cover_path: Annotated[str, Field(min_length=1, max_length=4096)] | None = None
-    cover_artifact_id: RecordID | None = None
-    auto_publish: bool = False
-
-
 class JobCreate(ToolArguments):
     task: str
     schedule: str
@@ -256,15 +233,6 @@ async def remember(context: ToolContext, args: Note) -> ToolResult:
     return ToolResult(data=context.services.remember(args.content))
 
 
-def content_tool[A: ToolArguments](
-    name: str, description: str, arguments: type[A], *, consequential: bool = False
-) -> Tool[A]:
-    async def handle(context: ToolContext, args: A) -> ToolResult:
-        return ToolResult(data=await context.services.blog(name, args.model_dump(mode="json")))
-
-    return Tool(name, description, arguments, handle, consequential)
-
-
 def job_tool[A: ToolArguments](action: str, description: str, arguments: type[A]) -> Tool[A]:
     async def handle(context: ToolContext, args: A) -> ToolResult:
         values = args.model_dump(mode="json", exclude_unset=action == "update")
@@ -300,28 +268,6 @@ TOOLS = (
         ContinueDelegation,
         delegate,
         origins=frozenset({Origin.INTERACTIVE}),
-    ),
-    content_tool("blog.list", "List blogs, including drafts, newest first.", ContentPage),
-    content_tool("blog.read", "Read a blog's metadata and Markdown body.", ContentTarget),
-    content_tool(
-        "blog.create",
-        "Create a blog draft; auto_publish=true builds, commits pending content, and pushes.",
-        BlogCreate,
-        consequential=True,
-    ),
-    content_tool(
-        "blog.publish",
-        "Publish this blog; commit pending content and push all pending commits to main.",
-        ContentTarget,
-        consequential=True,
-    ),
-    content_tool("dreams.list", "List dream poems newest first.", ContentPage),
-    content_tool("dreams.read", "Read a dream poem's metadata and body.", ContentTarget),
-    content_tool(
-        "dreams.create",
-        "Create a date-named poem (3–15 lines), then always build, commit, and push. No overwrite.",
-        DreamCreate,
-        consequential=True,
     ),
     Tool(
         "files.list",

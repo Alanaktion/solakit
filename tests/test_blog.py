@@ -29,7 +29,8 @@ from solakit.records import (
     new_id,
 )
 from solakit.storage.evidence import canonical
-from solakit.tools.blog import BlogService, content_date, frontmatter
+from solakit.tools.blog.content import content_date, frontmatter
+from solakit.tools.blog.service import BlogService
 from solakit.tools.files import GuardedFiles
 
 POEM = "A cold key\nunder the doorstep\nremembers a hand."
@@ -77,7 +78,6 @@ def blog_harness(tmp_path: Path, *, mode: SessionMode = SessionMode.SHARED) -> I
         )
         git(root, "remote", "add", "origin", str(remote))
         git(root, "push", "--set-upstream", "origin", "main")
-        h.dispatcher.blog = BlogService()
         yield h
 
 
@@ -559,3 +559,34 @@ def test_content_tool_matching(text: str, expected: set[str]) -> None:
         )
         == expected
     )
+
+
+def test_blog_and_dreams_are_isolated_integrations() -> None:
+    from solakit.config import CONTENT_WRITE
+    from solakit.tools.blog import BLOG, DREAMS
+    from solakit.tools.builtins import TOOLS
+    from solakit.tools.catalog import INTEGRATIONS
+    from solakit.tools.dispatch import WORKER_TOOLS
+    from solakit.tools.integration import WorkspaceTool
+    from solakit.tools.registry import load_registry
+
+    assert {BLOG, DREAMS} <= set(INTEGRATIONS)
+    assert not any(tool.name.startswith(("blog.", "dreams.")) for tool in TOOLS)
+    registry = load_registry()
+    content = {
+        name: tool for name, tool in registry.tools.items() if name.startswith(("blog.", "dreams."))
+    }
+    assert set(content) == {
+        "blog.list",
+        "blog.read",
+        "blog.create",
+        "blog.publish",
+        "dreams.list",
+        "dreams.read",
+        "dreams.create",
+    }
+    assert all(isinstance(tool, WorkspaceTool) for tool in content.values())
+    assert {name for name, tool in content.items() if tool.consequential} == CONTENT_WRITE
+    assert CONTENT_WRITE == {"blog.create", "blog.publish", "dreams.create"}
+    assert {"blog.list", "blog.read", "dreams.list", "dreams.read"} <= WORKER_TOOLS
+    assert not CONTENT_WRITE & WORKER_TOOLS

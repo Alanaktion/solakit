@@ -1,17 +1,20 @@
 """Internal declarations for built-in integrations. Trusted packs use solakit.sdk."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import JsonValue
 
-from solakit.records import Origin, Record, ToolCall
+from solakit.records import Artifact, Origin, Record, ToolCall
 from solakit.sdk import Tool, ToolArguments, ToolResult
 
 if TYPE_CHECKING:
     from solakit.config import EffectiveProfile, OperatorConfig
     from solakit.storage.store import Store
+    from solakit.tools.files import GuardedFiles
 
 
 @dataclass(frozen=True)
@@ -58,7 +61,33 @@ class EffectTool[A: ToolArguments, R]:
     consequential: ClassVar[bool] = True
 
 
-type RegisteredTool = Tool[Any] | ReadTool[Any] | EffectTool[Any, Any]
+@dataclass(frozen=True)
+class WorkspaceContext(ReadContext):
+    """Core workspace services for integrations that edit granted checkouts.
+
+    `files` applies root, protected-path and effect rules; `checkout_lock` serializes work on
+    one checkout with core Git tools; `scoped_artifact` finds an artifact recorded in this
+    call's session (or run, when ephemeral), and `read_artifact` loads it with integrity checks.
+    """
+
+    call: ToolCall
+    files: GuardedFiles
+    checkout_lock: Callable[[Path], asyncio.Lock]
+    scoped_artifact: Callable[[str], Artifact | None]
+    read_artifact: Callable[[Artifact], bytes]
+
+
+@dataclass(frozen=True)
+class WorkspaceTool[A: ToolArguments]:
+    name: str
+    description: str
+    arguments: type[A]
+    handler: Callable[[WorkspaceContext, A], Awaitable[ToolResult]]
+    consequential: bool = False
+    origins: frozenset[Origin] = frozenset(Origin)
+
+
+type RegisteredTool = Tool[Any] | ReadTool[Any] | EffectTool[Any, Any] | WorkspaceTool[Any]
 
 
 class IntegrationRecord(Record):
@@ -79,15 +108,30 @@ class IntegrationStorage:
     migrations: tuple[tuple[int, str], ...]
 
 
+def _no_settings(profile: OperatorConfig | EffectiveProfile) -> None:
+    return None
+
+
+def _available(settings: object, origin: Origin) -> frozenset[str]:
+    return frozenset()
+
+
 @dataclass(frozen=True)
 class Integration[S]:
     tools: Callable[[], tuple[RegisteredTool, ...]]
     # These tools require an explicit name for the run loop's continuation heuristic.
-    explicit_names: frozenset[str]
-    request_verbs: frozenset[str]
-    settings_field: str
-    settings: Callable[[OperatorConfig | EffectiveProfile], S | None]
-    unavailable_tools: Callable[[S | None, Origin], frozenset[str]]
+    explicit_names: frozenset[str] = frozenset()
+    request_verbs: frozenset[str] = frozenset()
+    # (name prefix, pattern): matching tools are requested only by name or a matching request.
+    topics: tuple[tuple[str, str], ...] = ()
+    # Nonconsequential tools a delegated worker may use.
+    worker_tools: frozenset[str] = frozenset()
+    # Tools that write the core blog checkout; withdrawn while letters reserve it.
+    content_writes: frozenset[str] = frozenset()
+    # Without a settings section, the integration uses core configuration only.
+    settings_field: str | None = None
+    settings: Callable[[OperatorConfig | EffectiveProfile], S | None] = _no_settings
+    unavailable_tools: Callable[[S | None, Origin], frozenset[str]] = _available
     redacted_settings: tuple[str, ...] = ()
     # Clear the admitted settings section when current settings differ from admission.
     withdraws_settings: bool = True

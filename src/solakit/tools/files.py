@@ -211,6 +211,27 @@ class GuardedFiles:
             | {p for p in (profile.soul_file, profile.curated_memory_file) if p is not None}
         )
 
+    def check_path(self, path: str, *, write: bool, regular: bool = False) -> None:
+        """Apply traversal and protected-path rules, optionally requiring a regular file."""
+        with self._parent(path, write=write) as (parent, name):
+            if regular:
+                self._regular(os.stat(name, dir_fd=parent, follow_symlinks=False))
+
+    def exists(self, path: str, *, write: bool = False) -> bool:
+        with self._parent(path, write=write) as (parent, name):
+            try:
+                os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                return False
+            return True
+
+    @contextmanager
+    def scan_directory(self, path: str) -> Iterator[Iterator[os.DirEntry[str]]]:
+        """Yield a guarded directory's entries; callers check each entry's type."""
+        with self._parent(str(Path(path) / ".listing"), write=False) as (parent, _):
+            with os.scandir(parent) as children:
+                yield children
+
     @contextmanager
     def command_directory(self, path: str, *, write: bool = True) -> Iterator[int]:
         with self._parent(path, write=write, protect_git=True) as (parent, name):
