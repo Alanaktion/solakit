@@ -170,3 +170,61 @@ def test_uv_launch_requires_private_environment(
     assert command[command.index("--env-file") + 1] == str(env_file).replace(" ", r"\ ")
     assert command[command.index("--") + 1 :] == service.runtime_command("fixture.toml")
     assert "fixture secret" not in " ".join(command)
+
+
+def test_service_start_restart_validate_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "config.toml"
+    write_config(config)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getuid", lambda: 501)
+    monkeypatch.setattr(cli, "DEFAULT_CONFIG", config)
+
+    loaded: dict[str, str] = {}
+    calls: list[str] = []
+
+    def launchctl(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        executable, action, target, *paths = argv
+        assert executable == "/bin/launchctl"
+        calls.append(action)
+        if action == "print":
+            if target in loaded:
+                return subprocess.CompletedProcess(argv, 0, loaded[target], "")
+            return subprocess.CompletedProcess(argv, 113, "", "Could not find specified service")
+        if action == "enable":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if action == "bootstrap":
+            definition = plistlib.loads(Path(paths[0]).read_bytes())
+            loaded[f"{target}/{definition['Label']}"] = "\tstate = running\n\tpid = 123\n"
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if action == "bootout":
+            loaded.pop(target, None)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        pytest.fail(f"unexpected launchctl command {action}")
+
+    monkeypatch.setattr(subprocess, "run", launchctl)
+    cli.main(["service", "create"])
+    cli.main(["service", "start"])
+    assert len(loaded) == 1
+    calls.clear()
+
+    config.write_text("data_dir = 1\n")  # invalid config
+    with pytest.raises(SystemExit) as error:
+        cli.main(["service", "restart"])
+    assert error.value.code == 2
+    assert calls == []
+
+    with pytest.raises(SystemExit) as error:
+        cli.main(["service", "start"])
+    assert error.value.code == 2
+    assert calls == []
+
+    config.unlink()
+    with pytest.raises(SystemExit) as error:
+        cli.main(["service", "restart"])
+    assert error.value.code == 2
+    assert "configuration file does not exist" in capsys.readouterr().err
+    assert calls == []

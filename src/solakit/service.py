@@ -112,6 +112,11 @@ def manage_service(action: str, config: Path, env_file: Path | None) -> None:
             return
         raise ServiceError(f"service has not been created for {config}; run sola service create")
 
+    if action in {"start", "restart"}:
+        if not config.is_file():
+            raise ServiceError(f"configuration file does not exist: {config}")
+        resolve_profile(load_config(config), base=config.parent)
+
     if action == "status":
         details = launchctl("print", target, allow_missing=True)
         pid = re.search(r"^\tpid = ([0-9]+)$", details or "", re.MULTILINE)
