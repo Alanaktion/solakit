@@ -161,11 +161,6 @@ def requested_tools(text: str, names: Sequence[str]) -> set[str]:
         and (
             not name.startswith("jobs.") or bool(re.search(r"\b(?:jobs?|wakes?|schedule)\b", text))
         )
-        and (
-            not name.startswith("blog.")
-            or name in explicit
-            or bool(re.search(r"\b(?:blogs?|posts?)\b", text))
-        )
         and (not name.startswith("mcp.") or name in explicit or bool(re.search(r"\bmcp\b", text)))
         and (name not in explicit_only or name in explicit)
         and (
@@ -173,10 +168,10 @@ def requested_tools(text: str, names: Sequence[str]) -> set[str]:
             or name in explicit
             or bool(re.search(r"\b(?:feeds?|rss|atom)\b", text))
         )
-        and (
-            not name.startswith("dreams.")
-            or name in explicit
-            or bool(re.search(r"\b(?:dreams?)\b", text))
+        and all(
+            not name.startswith(prefix) or name in explicit or bool(re.search(pattern, text))
+            for integration in INTEGRATIONS
+            for prefix, pattern in integration.topics
         )
         and (
             not name.startswith("letters.")

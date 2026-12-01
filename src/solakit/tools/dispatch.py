@@ -29,9 +29,17 @@ from solakit.sdk import ToolArguments, ToolContext, ToolError, ToolResult
 from solakit.storage.evidence import CorruptionError, StorageError, canonical, digest, read_artifact
 from solakit.storage.search import search
 from solakit.storage.store import Store
+from solakit.tools.catalog import INTEGRATIONS
 from solakit.tools.feeds import AcknowledgeFeedItems, ListFeedItems, ListFeeds, ProposeFeed
 from solakit.tools.files import GuardedFiles
-from solakit.tools.integration import EffectContext, EffectTool, ReadContext, ReadTool
+from solakit.tools.integration import (
+    EffectContext,
+    EffectTool,
+    ReadContext,
+    ReadTool,
+    WorkspaceContext,
+    WorkspaceTool,
+)
 from solakit.tools.mcp import McpCall, McpClient, McpList
 from solakit.tools.registry import Registry
 
@@ -40,7 +48,6 @@ if TYPE_CHECKING:
     from solakit.engine.feeds import FeedService
     from solakit.engine.jobs import JobService
     from solakit.engine.run_loop import RunLoop
-    from solakit.tools.blog import BlogService
     from solakit.tools.images import ImageService
 
 MAX_ARGUMENT_BYTES = 65536
@@ -52,19 +59,13 @@ WORKER_TOOLS = frozenset(
         "files.search",
         "files.glob",
         "files.grep",
-        "web.search",
-        "web.fetch",
         "git.status",
         "git.diff",
-        "blog.list",
-        "blog.read",
-        "dreams.list",
-        "dreams.read",
         "letters.read",
         "transcripts.search",
         "runtime.status",
     }
-)
+) | frozenset(name for integration in INTEGRATIONS for name in integration.worker_tools)
 
 
 def receipt_content(
@@ -102,7 +103,6 @@ class Dispatcher:
         self.feed_service: FeedService | None = None
         self.runs: RunLoop | None = None
         self.images: ImageService | None = None
-        self.blog: BlogService | None = None
         self._checkout_locks: dict[tuple[int, int], asyncio.Lock] = {}
         package = Path(__file__).resolve().parents[1]
         checkout = package.parent.parent
@@ -271,19 +271,15 @@ class ToolSession:
                     outcome = await tool.handler(
                         invocation.effect_context(), args, tool.repository(store)
                     )
+                elif isinstance(tool, WorkspaceTool):
+                    outcome = await tool.handler(invocation.workspace_context(), args)
                 else:
                     context = ToolContext(
                         call.session_id,
                         call.run_id,
                         profile.origin,
                         profile.mode,
-                        GuardedFiles(
-                            invocation.authority,
-                            self.dispatcher.protected,
-                            invocation.begin_effect,
-                            invocation.confirm_effect,
-                            invocation.record_artifact,
-                        ),
+                        invocation.files(),
                         invocation,
                         invocation.begin_effect,
                         invocation.confirm_effect,
@@ -498,6 +494,44 @@ class Invocation:
             structured_result,
         )
 
+    def files(self) -> GuardedFiles:
+        return GuardedFiles(
+            self.authority,
+            self.dispatcher.protected,
+            self.begin_effect,
+            self.confirm_effect,
+            self.record_artifact,
+        )
+
+    def workspace_context(self) -> WorkspaceContext:
+        def read(reference: Artifact) -> bytes:
+            return read_artifact(self.dispatcher.store.root, reference)
+
+        return WorkspaceContext(
+            self.authority,
+            self.dispatcher.redactor.register,
+            self.dispatcher.redactor.redact,
+            self.call,
+            self.files(),
+            self.dispatcher.checkout_lock,
+            self.scoped_artifact,
+            read,
+        )
+
+    def scoped_artifact(self, artifact_id: str) -> Artifact | None:
+        """Find an artifact recorded by a receipt in this call's session, or run if ephemeral."""
+        profile = self.authority()
+        scope = "run_id" if profile.mode == SessionMode.EPHEMERAL else "session_id"
+        identity = self.run_id if scope == "run_id" else self.call.session_id
+        row = self.dispatcher.store.db.execute(
+            f"SELECT id FROM entities WHERE kind='receipt' AND {scope}=? "
+            "AND json_extract(body,'$.artifact.path')=? LIMIT 1",
+            (identity, f"artifacts/{artifact_id}"),
+        ).fetchone()
+        if row is None:
+            return None
+        return self.dispatcher.store._load("receipt", row[0], ToolReceipt).artifact
+
     def authority(self, service: str = "") -> EffectiveProfile:
         if self.closed:
             raise ToolError("Tool context is no longer active", ErrorCode.TOOL_DENIED)
@@ -634,63 +668,6 @@ class Invocation:
         )
         self.artifact = generation.artifact
         return self.dispatcher.images.result(generation)
-
-    async def blog(self, action: str, arguments: dict[str, JsonValue]) -> JsonValue:
-        profile = self.authority()
-        if action != self.call.name or action not in {
-            "blog.list",
-            "blog.read",
-            "blog.create",
-            "blog.publish",
-            "dreams.list",
-            "dreams.read",
-            "dreams.create",
-        }:
-            raise ToolError("Content service requires its named tool", ErrorCode.TOOL_DENIED)
-        service = self.dispatcher.blog
-        if service is None:
-            raise ToolError("Blog service is unavailable")
-        if profile.blog_repository is None:
-            raise ToolError("Configure blog.repository before using blog or dream tools")
-        args = self.dispatcher.registry.tools[action].arguments.model_validate_json(
-            canonical(arguments)
-        )
-        from solakit.tools.builtins import BlogCreate
-
-        cover = None
-        if isinstance(args, BlogCreate) and args.cover_artifact_id is not None:
-            from solakit.tools.images import MAX_IMAGE_BYTES
-
-            scope = "run_id" if profile.mode == SessionMode.EPHEMERAL else "session_id"
-            identity = self.run_id if scope == "run_id" else self.call.session_id
-            row = self.dispatcher.store.db.execute(
-                f"SELECT id FROM entities WHERE kind='receipt' AND {scope}=? "
-                "AND json_extract(body,'$.artifact.path')=? LIMIT 1",
-                (identity, f"artifacts/{args.cover_artifact_id}"),
-            ).fetchone()
-            if row is None:
-                raise ToolError(
-                    "Cover artifact is outside this content scope", ErrorCode.TOOL_DENIED
-                )
-            receipt = self.dispatcher.store._load("receipt", row[0], ToolReceipt)
-            reference = receipt.artifact
-            if (
-                reference is None
-                or reference.media_type != "image/png"
-                or reference.length > MAX_IMAGE_BYTES
-            ):
-                raise ToolError("Cover must be a bounded generated PNG", ErrorCode.INVALID_INPUT)
-            cover = read_artifact(self.dispatcher.store.root, reference)
-        files = GuardedFiles(
-            self.authority,
-            self.dispatcher.protected,
-            self.begin_effect,
-            self.confirm_effect,
-            self.record_artifact,
-        )
-        return await service.execute(
-            action, args, files, self.dispatcher.checkout_lock(profile.blog_repository), cover=cover
-        )
 
     def transcript_search(self, query: str, *, limit: int = 20) -> JsonValue:
         profile = self.authority()

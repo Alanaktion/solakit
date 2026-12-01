@@ -2,11 +2,12 @@
 
 from typing import Any
 
+from solakit.tools.blog import BLOG, DREAMS
 from solakit.tools.email import EMAIL
 from solakit.tools.integration import Integration, RecordKind
 from solakit.tools.web import WEB_FETCH, WEB_SEARCH
 
-INTEGRATIONS: tuple[Integration[Any], ...] = (WEB_SEARCH, WEB_FETCH, EMAIL)
+INTEGRATIONS: tuple[Integration[Any], ...] = (WEB_SEARCH, WEB_FETCH, EMAIL, BLOG, DREAMS)
 
 STORAGE_RECORDS: dict[str, RecordKind] = {}
 STORAGE_MIGRATIONS: list[tuple[int, str]] = []

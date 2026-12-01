@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from solakit.engine.feeds import FeedService
     from solakit.engine.jobs import JobService
     from solakit.engine.run_loop import RunLoop
-    from solakit.tools.blog import BlogService
     from solakit.tools.dispatch import Dispatcher
     from solakit.tools.images import ImageService
 
@@ -81,7 +80,6 @@ class ApplicationContext:
     jobs: JobService | None = None
     feeds: FeedService | None = None
     images: ImageService | None = None
-    blog: BlogService | None = None
     inference: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1), init=False)
     state: str = field(default="stopped", init=False)
     _active: list[Resource] = field(default_factory=list, init=False, repr=False)
@@ -168,7 +166,6 @@ def compose(
     from solakit.engine.jobs import JobService
     from solakit.engine.run_loop import RunLoop
     from solakit.redaction import Redactor
-    from solakit.tools.blog import BlogService
     from solakit.tools.dispatch import Dispatcher
     from solakit.tools.images import ImageService
     from solakit.tools.registry import load_registry
@@ -207,8 +204,6 @@ def compose(
     context.tools.memory = context.memory
     context.images = ImageService(store, profile.images)
     context.tools.images = context.images
-    context.blog = BlogService()
-    context.tools.blog = context.blog
     vision = (
         VisionAdapter(
             VisionAdapter.model_profile(profile), store, context.inference, redactor=redactor

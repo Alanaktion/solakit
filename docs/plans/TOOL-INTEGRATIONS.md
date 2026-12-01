@@ -49,6 +49,21 @@ artifact retention. Because `[web_search]` is always present, its integration
 withdraws the tool on a changed credential without clearing the admitted section.
 Admission snapshots, receipts and tool schemas are unchanged.
 
+## Phase 2c — Blog and dreams (implemented)
+
+`blog.*` and `dreams.*` live in `src/solakit/tools/blog/` as two catalog entries
+that share one publication service. The package owns the argument models,
+frontmatter handling, the build/commit/push workflow, worker-readable tools,
+request topics and the tools that write the checkout. Both are declared as
+`WorkspaceTool`s and receive a `WorkspaceContext` from core: call authority, the
+guarded file service (including `check_path`, `exists` and `scan_directory`),
+the shared checkout lock used by `git.*`, and scoped lookup and verified loading
+of recorded artifacts for generated covers. They add no settings section: core
+still resolves `[blog] repository`, freezes it at admission and withdraws the
+content writes while letters reserve that checkout. Git, file and image tools
+stay in core. The internal SDK `Services.blog` hook is removed; tool names,
+schemas, receipts and admission snapshots are unchanged.
+
 ## Phase 3 — A second read integration
 
 Implement the planned Wikipedia lookup with the same read declaration. Bind its

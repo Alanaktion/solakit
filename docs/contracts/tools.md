@@ -511,9 +511,8 @@ Timeout or cancellation after launch leaves an uncertain receipt. Inspect the
 workspace before attempting the command again. The runtime never retries it
 automatically.
 
-The additive SDK `Services.blog(action, arguments)` method is reserved for the
-matching named built-in blog/dream tool. It cannot turn an unrelated granted tool
-into publication authority. Internal guarded binary reads/writes support PNG
+Blog and dream tools are a built-in integration with no SDK entry point, so a
+pack tool cannot turn an unrelated grant into publication authority. Internal guarded binary reads/writes support PNG
 cover copies without changing generic text-tool limits. Uncertain receipts keep
 safe adapter error details (including the last known publication phase/commit)
 while retaining `effect_uncertain` status and error code.

@@ -4,18 +4,15 @@ import asyncio
 import json
 import os
 import signal
-from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any
-from zoneinfo import ZoneInfo
 
-import yaml
 from pydantic import JsonValue
 
 from solakit.config import checkout_reserved
 from solakit.records import ErrorCode
 from solakit.sdk import ToolArguments, ToolError
-from solakit.tools.builtins import BlogCreate, ContentPage, ContentTarget, DreamCreate
+from solakit.tools.blog.arguments import BlogCreate, ContentPage, ContentTarget, DreamCreate
+from solakit.tools.blog.content import content_date, frontmatter, markdown
 from solakit.tools.files import MAX_FILE_BYTES, GuardedFiles
 from solakit.tools.images import MAX_IMAGE_BYTES, validate_png
 
@@ -24,45 +21,6 @@ CONTENT_PATHS = (
     "src/content/dreams/*.md",
     "src/assets/blog-images/",
 )
-
-
-def content_date(value: str | date | None, timezone: str) -> datetime:
-    zone = ZoneInfo(timezone)
-    try:
-        if value is None:
-            return datetime.now(zone)
-        if isinstance(value, str):
-            value = datetime.fromisoformat(value)
-        if not isinstance(value, datetime):
-            value = datetime.combine(value, time())
-        return value.replace(tzinfo=zone) if value.tzinfo is None else value.astimezone(zone)
-    except ValueError, TypeError:
-        raise ToolError(
-            "Content date must be an ISO date or timestamp", ErrorCode.INVALID_INPUT
-        ) from None
-
-
-def frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip() != "---":
-        raise ToolError("Content is missing YAML frontmatter", ErrorCode.INVALID_INPUT)
-    for index, line in enumerate(lines[1:], 1):
-        if line.rstrip() == "---":
-            try:
-                metadata = yaml.safe_load("".join(lines[1:index]))
-                if not isinstance(metadata, dict) or any(
-                    not isinstance(key, str) for key in metadata
-                ):
-                    raise ValueError
-                json.dumps(metadata, default=str, allow_nan=False)
-            except yaml.YAMLError, ValueError, TypeError, RecursionError:
-                raise ToolError("Invalid YAML frontmatter", ErrorCode.INVALID_INPUT) from None
-            return metadata, "".join(lines[index + 1 :])
-    raise ToolError("Content is missing its frontmatter delimiter", ErrorCode.INVALID_INPUT)
-
-
-def markdown(metadata: dict[str, Any], body: str) -> str:
-    return "---\n" + yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False) + "---\n" + body
 
 
 class BlogService:
@@ -77,9 +35,7 @@ class BlogService:
         if not any(root.is_relative_to(parent) for parent in profile.workspace_roots):
             raise ToolError("Blog repository is outside granted roots", ErrorCode.TOOL_DENIED)
         # Check the checkout through the same descriptor traversal and protected-path rules.
-        with files._parent(str(root / "package.json"), write=write) as (parent, name):
-            if write:
-                files._regular(os.stat(name, dir_fd=parent, follow_symlinks=False))
+        files.check_path(str(root / "package.json"), write=write, regular=write)
         return root
 
     async def execute(
@@ -119,13 +75,8 @@ class BlogService:
             slug = args.slug if isinstance(args, BlogCreate) else at.date().isoformat()
             path = directory / f"{slug}.md"
             # Reject duplicates before copying a cover; failed dream publication is manual recovery.
-            with files._parent(str(path), write=True) as (parent, name):
-                try:
-                    os.stat(name, dir_fd=parent, follow_symlinks=False)
-                except FileNotFoundError:
-                    pass
-                else:
-                    raise ToolError(f"Content already exists: {path}", ErrorCode.INVALID_INPUT)
+            if files.exists(str(path), write=True):
+                raise ToolError(f"Content already exists: {path}", ErrorCode.INVALID_INPUT)
             metadata = {"date": at.isoformat()}
             if isinstance(args, BlogCreate):
                 if (
@@ -173,28 +124,27 @@ class BlogService:
     ) -> JsonValue:
         entries: list[tuple[float, str, dict[str, JsonValue]]] = []
         total = 0
-        with files._parent(str(directory / ".listing"), write=False) as (parent, _):
-            with os.scandir(parent) as children:
-                for index, child in enumerate(children):
-                    if index >= 2000:
-                        raise ToolError(
-                            "Content listing exceeds 2000 entries", ErrorCode.BUDGET_EXCEEDED
-                        )
-                    if not child.name.endswith(".md") or child.is_symlink():
-                        continue
-                    total += child.stat(follow_symlinks=False).st_size
-                    if total > 16 * MAX_FILE_BYTES:
-                        raise ToolError("Content listing exceeds 16 MiB", ErrorCode.BUDGET_EXCEEDED)
-                    metadata, _ = frontmatter(files.read_text(str(directory / child.name)))
-                    at = content_date(metadata.get("date"), timezone)
-                    item: dict[str, JsonValue] = {
-                        "slug": Path(child.name).stem,
-                        "date": at.isoformat(),
-                        "draft": metadata.get("draft", False),
-                    }
-                    if "title" in metadata:
-                        item["title"] = metadata["title"]
-                    entries.append((at.timestamp(), child.name, item))
+        with files.scan_directory(str(directory)) as children:
+            for index, child in enumerate(children):
+                if index >= 2000:
+                    raise ToolError(
+                        "Content listing exceeds 2000 entries", ErrorCode.BUDGET_EXCEEDED
+                    )
+                if not child.name.endswith(".md") or child.is_symlink():
+                    continue
+                total += child.stat(follow_symlinks=False).st_size
+                if total > 16 * MAX_FILE_BYTES:
+                    raise ToolError("Content listing exceeds 16 MiB", ErrorCode.BUDGET_EXCEEDED)
+                metadata, _ = frontmatter(files.read_text(str(directory / child.name)))
+                at = content_date(metadata.get("date"), timezone)
+                item: dict[str, JsonValue] = {
+                    "slug": Path(child.name).stem,
+                    "date": at.isoformat(),
+                    "draft": metadata.get("draft", False),
+                }
+                if "title" in metadata:
+                    item["title"] = metadata["title"]
+                entries.append((at.timestamp(), child.name, item))
         entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
         end = args.offset + args.limit
         return {
