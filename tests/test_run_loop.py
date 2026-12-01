@@ -112,6 +112,11 @@ def harness(
         if request.url.path.endswith("/models"):
             return httpx2.Response(200, json={"data": [{"id": profile.model_pin}]})
         body = json.loads(request.content)
+        if body["messages"][0]["content"].startswith("Name the conversation"):
+            # Topic naming is separate from run turns, so it consumes no scripted reply.
+            title = {"role": "assistant", "content": '"Fixture title."\nignored'}
+            choice = {"index": 0, "message": title, "finish_reason": "stop"}
+            return httpx2.Response(200, json={"model": profile.model_pin, "choices": [choice]})
         requests.append(body)
         await asyncio.sleep(0)
         if callable(responses):

@@ -32,7 +32,10 @@ defaults. Git history retains the original decisions and rollout details.
   publication. Backup and restore evidence with state. Archives remain readable
   and searchable, and archived payloads are verified on read and full restore.
   [Storage contract](contracts/storage.md), [backup and restore](backup-restore.md)
-- Freeze session mode at creation. Shared topics can use OpenViking. Isolated and
+- Freeze session mode at the first run or schedule, so a new topic can be
+  adjusted before use. Name an untitled topic from its first message with a
+  best-effort, bounded local model call that shares the inference semaphore. It
+  is not part of any run and is not recorded as evidence. Shared topics can use OpenViking. Isolated and
   ephemeral topics keep evidence but have neither semantic recall nor automatic
   cross-topic transcript access. Ephemeral topics have no continuing context.
   Archiving freezes a topic until restored, and pinning affects navigation.

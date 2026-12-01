@@ -64,6 +64,22 @@ const sidebarClick = async (selector) => {
   await openTopics();
   await page.locator(selector).click();
 };
+// New topic creates immediately; title and mode are edited before the first message.
+const createTopic = async (title, mode) => {
+  const current = () => page.evaluate(() => sessionStorage.getItem('sola.selected'));
+  const before = await current();
+  await sidebarClick('#new-topic');
+  await page.waitForFunction(
+    (id) => sessionStorage.getItem('sola.selected') !== id &&
+      document.querySelector('#topic-title').textContent === 'Untitled topic',
+    before
+  );
+  await page.locator('#topic-edit').click();
+  await page.locator('#topic-name').fill(title);
+  if (mode) await page.locator('#mode').selectOption(mode);
+  await page.locator('#topic-form button.primary').click();
+  await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+};
 const send = async (content) => {
   await page.locator('#draft').fill(content);
   await page.locator('#send').click();
@@ -238,7 +254,7 @@ try {
       await page.locator('#topic-' + ids[51]).waitFor();
       assert.deepEqual(await page.locator('#topics button').evaluateAll(
         (buttons) => buttons.slice(0, 2).map((button) => button.id)
-      ), ids.slice(50).map((id) => 'topic-' + id));
+      ), [ids[51], ids[50]].map((id) => 'topic-' + id));
       await searchFor('no matching unpinned topic');
       await waitFor(() => document.querySelectorAll('#topics button').length === 2);
       await page.screenshot({ path: path.join(options.output, 'pinned-topics.png'), fullPage: true });
@@ -256,12 +272,10 @@ try {
       assert.equal(await page.locator('#topics button').first().getAttribute('id'), 'topic-' + ids[51]);
       await searchFor('no matching unpinned topic');
       await waitFor(() => document.querySelectorAll('#topics button').length === 1);
-      await page.locator('#archived-topics').check();
-      await page.getByRole('status').filter({ hasText: 'No matching topics.' }).waitFor();
-      await page.locator('#archived-topics').uncheck();
-      await page.locator('#topic-' + ids[51]).waitFor();
       await setPins(false);
       await searchFor('');
+      // The 52 newer fixtures push this older topic onto the second page.
+      await page.locator('#more-topics').click();
       await page.locator('#topic-' + fixture.topic).click();
       await page.locator('#draft').fill('Keep this draft during search');
       await searchFor(` strasse & 100%_ ${tag} `);
@@ -278,7 +292,7 @@ try {
       await searchFor(`TOPIC SEARCH FIXTURE ${tag}`);
       await waitFor(() => document.querySelectorAll('#topics button').length === 50);
       await page.locator('#more-topics').click();
-      await page.locator('#topic-' + ids[51]).waitFor();
+      await page.locator('#more-topics').waitFor({ state: 'hidden' });
       assert.equal(await page.locator('#topics button').count(), 52);
       assert(await page.locator('#more-topics').isHidden());
       let release;
@@ -325,10 +339,7 @@ try {
       }, ids);
       await searchFor(`100%_ ${tag}`);
       await page.getByRole('status').filter({ hasText: 'No matching topics.' }).waitFor();
-      await page.locator('#archived-topics').check();
-      await page.locator('#topic-' + ids[51]).waitFor();
-      assert.equal(await page.locator('#topics button').count(), 1);
-      await page.locator('#archived-topics').uncheck();
+      assert.equal(await page.locator('#archived-topics').count(), 0);
       await searchFor('');
       await page.locator('#topic-' + fixture.topic + '[aria-current=page]').waitFor();
       assert(await page.locator('#topic-' + fixture.other).isVisible());
@@ -661,10 +672,10 @@ try {
     await page.emulateMedia({ colorScheme: 'light' });
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-open');
-    await page.locator('#new-topic').click();
+    await page.locator('#topic-edit').click();
     await audit('topic');
     await page.keyboard.press('Escape');
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'new-topic');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'topic-edit');
   });
   await check('dialog close icons and read-only backdrop dismissal', async () => {
     await page.locator('#settings-open').click();
@@ -674,7 +685,7 @@ try {
     await settingsClose.click();
     await page.locator('#settings').waitFor({ state: 'hidden' });
 
-    await page.locator('#new-topic').click();
+    await page.locator('#topic-edit').click();
     await page.locator('#topic-name').fill('Unsaved title');
     await page.mouse.click(4, 4);
     assert(await page.locator('#topic-dialog').isVisible());
@@ -852,10 +863,7 @@ try {
   );
   await page.locator('#topic-' + fixture.other).click();
   await page.getByText('An interrupted fixture', { exact: true }).waitFor();
-  await page.locator('#new-topic').click();
-  await page.locator('#topic-name').fill('Browser acceptance conversation');
-  await page.locator('#topic-form button.primary').click();
-  await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+  await createTopic('Browser acceptance conversation');
   await waitFor(() => document.querySelector('#connection').textContent === 'Connected');
   fixture.other = await page.locator('#topics [aria-current=page]').getAttribute('id');
   fixture.other = fixture.other.replace('topic-', '');
@@ -1165,10 +1173,7 @@ try {
     await showCompletedOccurrence(proactive, 'no_action');
     await proactive.getByText(/completed · No action needed/).waitFor();
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
-    await page.locator('#new-topic').click();
-    await page.locator('#topic-name').fill('Scheduled acceptance topic');
-    await page.locator('#topic-form button.primary').click();
-    await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+    await createTopic('Scheduled acceptance topic');
     await waitFor(() =>
       /^(Connected|Polling)/.test(document.querySelector('#connection').textContent)
     );
@@ -1422,7 +1427,6 @@ try {
   await check('mobile topic drawer preserves filters, restores focus and leaves the chat in view', async () => {
     const current = await page.locator('#topics [aria-current=page]').getAttribute('id');
     const search = page.locator('#topic-search');
-    const archived = page.locator('#archived-topics');
     const drawer = page.getByRole('dialog', { name: 'Topics', exact: true });
     const opener = page.getByRole('button', { name: 'Open topics', exact: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -1434,18 +1438,13 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'topics-close');
     await audit('topics-drawer');
     await search.fill('drawer state fixture');
-    await archived.check();
-    await drawer.getByText('No matching topics.', { exact: true }).waitFor();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await search.waitFor();
     assert.equal(await search.inputValue(), 'drawer state fixture');
-    assert(await archived.isChecked());
     await page.setViewportSize({ width: 390, height: 844 });
     await openTopics();
     assert.equal(await search.inputValue(), 'drawer state fixture');
-    assert(await archived.isChecked());
     await search.fill('');
-    await archived.uncheck();
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'hidden' });
     await waitFor(() => document.querySelector('#topics-open').getAttribute('aria-expanded') === 'false');
@@ -1692,11 +1691,7 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
   });
   await check('single-use topics explain why another submission is unavailable', async () => {
-    await sidebarClick('#new-topic');
-    await page.locator('#topic-name').fill('Ephemeral browser verification');
-    await page.locator('#mode').selectOption('ephemeral');
-    await page.locator('#topic-form button.primary').click();
-    await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+    await createTopic('Ephemeral browser verification', 'ephemeral');
     await send('Single-use conversation');
     await page.locator('.run-bar').filter({ hasText: 'completed' }).waitFor({ timeout: 30000 });
     await page.locator('#draft').fill('Keep the next thought as a draft');
@@ -1710,11 +1705,7 @@ try {
     assert.equal(await page.locator('.message.user').count(), 1);
   });
   await check('picker and conversation drop stage source files and a raster image in the same draft', async () => {
-    await sidebarClick('#new-topic');
-    await page.locator('#topic-name').fill('Attachment verification');
-    await page.locator('#mode').selectOption('shared');
-    await page.locator('#topic-form button.primary').click();
-    await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+    await createTopic('Attachment verification', 'shared');
     const picker = page.locator('#attachment-files');
     assert.equal(await picker.getAttribute('accept'), null);
     const sourceFiles = [
@@ -1940,11 +1931,7 @@ try {
     await waitFor(() => document.querySelector('#connection').textContent === 'Connected');
   });
   await check('retry resumes a failed reply in the same turn and keeps the draft', async () => {
-    await sidebarClick('#new-topic');
-    await page.locator('#topic-name').fill('Retry a failed reply');
-    await page.locator('#mode').selectOption('shared');
-    await page.locator('#topic-form button.primary').click();
-    await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+    await createTopic('Retry a failed reply', 'shared');
     await send('tool flaky browser');
     const turn = page.locator('sola-turn');
     const retry = turn.getByRole('button', { name: 'Retry', exact: true });
@@ -1971,11 +1958,7 @@ try {
     await page.locator('#draft').fill('');
   });
   await check('delegation links open the authenticated child transcript and run evidence', async () => {
-    await sidebarClick('#new-topic');
-    await page.locator('#topic-name').fill('Delegation browser verification');
-    await page.locator('#mode').selectOption('shared');
-    await page.locator('#topic-form button.primary').click();
-    await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+    await createTopic('Delegation browser verification', 'shared');
     await send('Delegate the browser fixture.');
     const turn = page.locator('sola-turn').filter({ hasText: 'The worker reported a blue fixture.' });
     await turn.getByText('The worker reported a blue fixture.', { exact: true }).waitFor();
@@ -2005,11 +1988,7 @@ try {
     await page.keyboard.press('Escape');
   });
   await check('topic follow-up survives a lost receipt and publishes once when due', async () => {
-    await sidebarClick('#new-topic');
-    await page.locator('#topic-name').fill('Follow-up browser verification');
-    await page.locator('#mode').selectOption('isolated');
-    await page.locator('#topic-form button.primary').click();
-    await page.getByRole('heading', { name: 'Follow-up browser verification' }).waitFor();
+    await createTopic('Follow-up browser verification', 'isolated');
     await page.locator('#topic-edit').click();
     await page.locator('#schedule-follow-up').click();
     assert.equal(await page.locator('#follow-up-topic').innerText(), 'Follow-up browser verification');
@@ -2116,11 +2095,7 @@ try {
   await check('chat copies original Markdown and fenced code with optional syntax colors', async () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: fixture.origin });
     const readClipboard = () => page.evaluate(() => navigator.clipboard.readText());
-    await sidebarClick('#new-topic');
-    await page.locator('#topic-name').fill('Clipboard browser verification');
-    await page.locator('#mode').selectOption('isolated');
-    await page.locator('#topic-form button.primary').click();
-    await page.getByRole('heading', { name: 'Clipboard browser verification' }).waitFor();
+    await createTopic('Clipboard browser verification', 'isolated');
     const code = '\tif True:\n\t  print("<script>", 42) # sample\n```\n\n';
     const fence = '````';
     const source = `**Copy fixture**\n\n${fence}Py title\n${code}${fence}\n\n~~~unknown\n<tag>\n~~~`;
@@ -2205,6 +2180,26 @@ try {
     }
     await page.bringToFront();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '  **Original Markdown**\n\n');
+  });
+  await check('a new topic opens untitled and is named from its first message', async () => {
+    await sidebarClick('#new-topic');
+    await page.getByRole('heading', { name: 'Untitled topic' }).waitFor();
+    assert(await page.locator('#topic-dialog').isHidden());
+    await page.locator('#topic-edit').click();
+    assert(await page.locator('#mode').isEnabled());
+    await page.locator('#mode').selectOption('isolated');
+    await page.locator('#topic-form button.primary').click();
+    await page.locator('#topic-dialog').waitFor({ state: 'hidden' });
+    await send('Plan a trip');
+    await page.getByRole('heading', { name: 'Fixture topic name' }).waitFor({ timeout: 30000 });
+    const current = page.locator('#topics [aria-current=page]');
+    await current.locator('time').waitFor({ state: 'attached' });
+    assert.equal(await current.locator('.topic-label').textContent(), 'Fixture topic name');
+    await page.locator('#topic-edit').click();
+    assert(await page.locator('#mode').isDisabled());
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.screenshot({ path: path.join(options.output, 'recent-topics.png') });
   });
   report.errors = errors;
   assert.deepEqual(errors, []);

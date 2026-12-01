@@ -93,7 +93,7 @@ def vision(
 
 
 def topic(client: TestClient) -> str:
-    response = client.post("/api/v1/sessions", json={"mode": "isolated"})
+    response = client.post("/api/v1/sessions", json={"mode": "isolated", "title": "Vision"})
     assert response.status_code == 201, response.text
     return str(response.json()["id"])
 

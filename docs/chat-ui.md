@@ -14,7 +14,7 @@ See [HTTP authentication and deployment](contracts/api.md) for LAN HTTP and remo
 The interface follows your system light or dark appearance through
 `prefers-color-scheme`, including native controls and dialogs. Changes apply
 immediately; there is no separate theme setting. On a fresh setup, **Start a
-topic** opens topic creation. Empty/whitespace drafts cannot be submitted.
+topic** creates one. Empty/whitespace drafts cannot be submitted.
 
 Set the top-level `agent_name = "Sola"` in `config.toml` to change the name shown
 throughout the UI. Restart the server and reload the page after changing it.
@@ -28,7 +28,9 @@ file, not a symbolic or hard link. Like the login shell, this stylesheet is serv
 before sign-in, so keep its contents free of private data. The existing Content
 Security Policy still applies.
 
-Create a topic, choose its memory mode, and send a message. Enter sends;
+**New topic** creates an untitled topic with shared memory. Before its first
+message you can change the title and memory mode in **Topic details**; an
+untitled topic is named by the model from that message. Enter sends;
 Shift+Enter inserts a newline. In a shared or isolated topic, a text message
 under the same profile can steer the running reply. Sola waits for the current
 tool to finish, then includes the new messages and the tool result in its next
@@ -119,7 +121,9 @@ always appear first, including pins beyond the first page and pins that do not
 match the search. Pins follow the Archived topics filter. **More topics**
 continues the filtered results. Clearing the field restores the list; searching
 keeps the current conversation and draft open. A message explains an empty result.
-The Archived topics checkbox searches/lists archived topics instead of active ones.
+The sidebar lists pinned topics first, then the rest, each group ordered by its
+latest message, with that date and time under the title. Archived topics appear
+only in **Manage topics**.
 Archived and already-used ephemeral topics explain why sending is unavailable;
 their drafts remain editable. Single-use topics require a new topic for another
 run. Error notices can be dismissed without removing an uncertain submission

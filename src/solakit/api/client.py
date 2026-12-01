@@ -114,6 +114,21 @@ class ClientService:
         )
         self.profiles = tuple(dict.fromkeys((context.profile.name, *profiles)))
         self.streams = 0
+        self.titling: set[asyncio.Task[None]] = set()
+
+    async def stop(self) -> None:
+        for task in self.titling:
+            task.cancel()
+        await asyncio.gather(*self.titling, return_exceptions=True)
+
+    async def _name_topic(self, session_id: str, content: str) -> None:
+        try:
+            title = await self.model.title(content)
+        except ModelError:
+            return  # Naming is best effort; the topic stays untitled.
+        # The operator may have named the topic while the model was working.
+        if title and not self.store.session(session_id).title:
+            self.store.update_session(session_id, title=title)
 
     def profile(self, name: str | None, mode: SessionMode) -> EffectiveProfile:
         name = self.context.profile.name if name is None else name
@@ -181,6 +196,7 @@ class ClientService:
         )
         if sum(len(raw) for _, raw in documents) > DOCUMENT_TEXT_BYTES:
             raise RequestError(422, "invalid_document", "Document text exceeds 24 KiB per message")
+        unnamed = not topic.title and not self.store.runs(session_id, before=0, limit=1)
         run = self.runs.submit(
             session_id,
             profile=profile,
@@ -195,6 +211,10 @@ class ClientService:
             document_ids=document_ids,
             documents=documents,
         )
+        if unnamed:
+            task = asyncio.create_task(self._name_topic(session_id, content))
+            self.titling.add(task)
+            task.add_done_callback(self.titling.discard)
         if wait:
             try:
                 return await self.runs.wait(run.id, timeout=wait)

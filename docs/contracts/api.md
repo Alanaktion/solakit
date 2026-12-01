@@ -190,11 +190,17 @@ ignoring case with Unicode case folding. Queries are limited to 256 characters;
 leading/trailing whitespace is ignored and an empty query leaves the list unfiltered.
 Filtering happens before pagination and combines with `archived` and
 `include_ephemeral`; retain the same filters when following `next`. It searches
-topic metadata in `state.db`, without reading message bodies or requiring `search.db`.
+topic metadata and public conversation text in `state.db`, without requiring `search.db`.
 The optional `pinned=true` or `pinned=false` filter selects pinned or unpinned
-topics before pagination; omitting it includes both. The API retains creation
-order. The sidebar separately loads pins without a title query and places them
-before the paginated, title-filtered unpinned topics.
+topics before pagination; omitting it includes both. Topics are ordered by their
+latest public message, newest first (creation time when there is none), and each
+item carries `last_message_at`, as does `GET /sessions/{id}`. The sidebar lists
+only unarchived topics, loads pins without a query, and places them before the
+paginated, filtered unpinned topics.
+
+`PATCH /sessions/{id}` accepts `mode` until the topic has a run or live schedule.
+The first message in an untitled topic submitted through `POST /runs` also asks
+the model for a title; a title the operator sets first is kept.
 
 ### Run admission and delegation
 

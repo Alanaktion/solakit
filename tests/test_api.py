@@ -501,15 +501,15 @@ def test_session_title_search_filters_before_pagination(client: TestClient) -> N
     ephemeral = client.post(path, json={"title": "Travel once", "mode": "ephemeral"}).json()["id"]
     params: dict[str, str | int] = {"q": " TRAVEL ", "limit": 2}
     first = client.get(path, params=params).json()
-    assert [item["id"] for item in first["items"]] == matches[:2]
+    assert [item["id"] for item in first["items"]] == matches[:0:-1]
     second = client.get(path, params=params | {"after": first["next"]}).json()
-    assert [item["id"] for item in second["items"]] == matches[2:]
+    assert [item["id"] for item in second["items"]] == matches[:1]
     last = client.get(path, params=params | {"after": second["next"]}).json()
     assert last == {"items": [], "next": second["next"]}
     archived_page = client.get(path, params={"q": "travel", "archived": "true"}).json()
     assert [item["id"] for item in archived_page["items"]] == [archived]
     included = client.get(path, params={"q": "travel", "include_ephemeral": "true"}).json()
-    assert [item["id"] for item in included["items"]] == matches + [ephemeral]
+    assert [item["id"] for item in included["items"]] == [ephemeral, *matches[::-1]]
     assert client.get(path, params={"q": "missing"}).json()["items"] == []
     assert client.get(path, params={"q": "x" * 257}).status_code == 422
     assert client.get(path, params={"q": "travel", "after": "bad"}).status_code == 422
@@ -566,7 +566,7 @@ def test_session_catalog_filters_at_the_authenticated_boundary(
     assert item["last_activity_at"] == item["created_at"]
 
 
-def test_session_pinned_filter_preserves_creation_cursor_and_title_search(
+def test_session_pinned_filter_preserves_recency_cursor_and_title_search(
     client: TestClient,
 ) -> None:
     login(client, bearer=True)
@@ -576,11 +576,11 @@ def test_session_pinned_filter_preserves_creation_cursor_and_title_search(
         assert client.patch(f"{path}/{identity}", json={"pinned": True}).status_code == 200
     params: dict[str, str | int] = {"pinned": "true", "limit": 1}
     first = client.get(path, params=params).json()
-    assert [item["id"] for item in first["items"]] == identities[1:2]
+    assert [item["id"] for item in first["items"]] == identities[3:4]
     second = client.get(path, params=params | {"after": first["next"]}).json()
-    assert [item["id"] for item in second["items"]] == identities[3:4]
+    assert [item["id"] for item in second["items"]] == identities[1:2]
     unpinned = client.get(path, params={"pinned": "false"}).json()
-    assert [item["id"] for item in unpinned["items"]] == identities[::2]
+    assert [item["id"] for item in unpinned["items"]] == identities[2::-2]
     assert len(client.get(path).json()["items"]) == 4
     assert client.get(path, params={"pinned": "true", "q": "Topic 0"}).json()["items"] == []
     client.patch(f"{path}/{identities[3]}", json={"archived": True})
@@ -597,9 +597,9 @@ def test_session_pagination_is_separate_from_snapshot(client: TestClient, app: F
         client.post("/api/v1/sessions", json={"title": str(i)}).json()["id"] for i in range(4)
     ]
     first = client.get("/api/v1/sessions?limit=2").json()
-    assert [s["id"] for s in first["items"]] == identities[:2]
+    assert [s["id"] for s in first["items"]] == identities[:1:-1]
     second = client.get("/api/v1/sessions", params={"limit": 2, "after": first["next"]}).json()
-    assert [s["id"] for s in second["items"]] == identities[2:]
+    assert [s["id"] for s in second["items"]] == identities[1::-1]
     assert client.get("/api/v1/sessions?after=bad").status_code == 422
     assert client.get("/api/v1/sessions?limit=101").status_code == 422
     identity = identities[0]
@@ -770,6 +770,30 @@ def test_preview_and_page_caps(client: TestClient, app: FastAPI) -> None:
     assert client.get(f"/api/v1/sessions/{identity}/events").status_code == 429
     service.streams = 0
     assert PAGE_BYTES == 512 * 1024
+
+
+def test_untitled_topic_is_named_and_mode_locks_after_first_message(client: TestClient) -> None:
+    login(client, bearer=True)
+    path = "/api/v1/sessions"
+    first, second = (client.post(path, json={}).json()["id"] for _ in range(2))
+    kept = client.post(path, json={"title": "Mine"}).json()["id"]
+    assert client.patch(f"{path}/{first}", json={"mode": "isolated"}).json()["mode"] == "isolated"
+    for identity in (first, kept):
+        response = client.post(
+            "/api/v1/runs?wait=5",
+            json={"session_id": identity, "content": "Plan a trip"},
+            headers={"Idempotency-Key": new_id()},
+        )
+        assert response.status_code == 200, response.text
+    named = client.get(f"{path}/{first}").json()
+    assert named["title"] == "Fixture title"
+    assert named["last_message_at"]
+    assert client.get(f"{path}/{kept}").json()["title"] == "Mine"
+    assert client.get(f"{path}/{second}").json()["last_message_at"] is None
+    # Message recency beats creation order.
+    assert [item["id"] for item in client.get(path).json()["items"]] == [kept, first, second]
+    assert client.patch(f"{path}/{first}", json={"mode": "shared"}).status_code >= 400
+    assert client.get(f"{path}/{first}").json()["mode"] == "isolated"
 
 
 def test_openapi_contract(client: TestClient, app: FastAPI) -> None:
@@ -1052,7 +1076,9 @@ def test_http_disconnect_wait_timeout_reconnect_and_completion(
                     json={"password": PASSWORD, "transport": "bearer"},
                 )
                 client.headers["Authorization"] = "Bearer " + logged.json()["token"]
-                session = (await client.post("/api/v1/sessions", json={})).json()["id"]
+                session = (await client.post("/api/v1/sessions", json={"title": "Slow"})).json()[
+                    "id"
+                ]
                 key = new_id()
                 body = {"session_id": session, "content": "A long synthetic request."}
                 receipt = await client.post(

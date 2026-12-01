@@ -31,7 +31,7 @@ let messagesDone = false,
   runsDone = false,
   following = true,
   refreshTimer = null;
-let editingTopic = false;
+let creatingTopic = false;
 let followUpTopic = null;
 let backgroundTimezone = '';
 let importBatch = [];
@@ -273,11 +273,18 @@ async function refresh(ids = []) {
   const token = generation,
     topic = selected,
     lastSequence = [...messages.values()].reduce((last, row) => Math.max(last, row.sequence), 0);
-  const [messagePage, runPage] = await Promise.all([
+  const [messagePage, runPage, session] = await Promise.all([
     api(`/sessions/${topic}/messages?before=0&limit=25`),
-    api(`/sessions/${topic}/runs?before=0&limit=25`)
+    api(`/sessions/${topic}/runs?before=0&limit=25`),
+    // Session changes emit no events: this picks up the automatic title and last-message time.
+    api(`/sessions/${topic}`)
   ]);
   if (token !== generation) return;
+  if (JSON.stringify(session) !== JSON.stringify(topics.get(topic))) {
+    mergeTopic(session);
+    renderTopics(false);
+    setTopicHeading();
+  }
   const latestRuns = new Set(runPage.items.map((row) => row.record.id));
   const changed = runPage.items
     .filter((row) => JSON.stringify(row.record) !== JSON.stringify(runs.get(row.record.id)?.record))
@@ -411,7 +418,7 @@ function connect() {
       turn.preview = '';
       turn.performUpdate();
     }
-    topics.set(data.session.id, data.session);
+    mergeTopic(data.session);
     renderTopics();
     setTopicHeading();
     queueRefresh([...runs.keys(), ...data.runs.filter(active).map((run) => run.id)]);
@@ -698,25 +705,34 @@ async function selectTopic(id) {
   $('history').scrollTop = $('history').scrollHeight;
   connect();
 }
+// Snapshots and PATCH replies omit last_message_at, so keep what is already known.
+function mergeTopic(topic) {
+  topics.set(topic.id, { ...topics.get(topic.id), ...topic });
+}
+const activityOf = (topic) => Date.parse(topic.last_message_at || topic.created_at);
+const byRecency = (a, b) => Number(b.pinned) - Number(a.pinned) || activityOf(b) - activityOf(a);
+const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
 function renderTopics(revealSelection = true) {
   const ids = new Set([...pinnedIds, ...topicIds]);
   const visible = [...ids].map((id) => topics.get(id));
   if (topics.has(selected) && !ids.has(selected) && !$('topic-search').value.trim())
     visible.push(topics.get(selected));
-  visible.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  const listed = visible.filter((topic) => !topic.archived).sort(byRecency);
   renderTemplate(
-    html`${visible.length ? nothing : html`<p class="meta" role="status">${$('topic-search').value.trim() ? 'No matching topics.' : 'No topics yet.'}</p>`}
-    ${visible.map(
+    html`${listed.length ? nothing : html`<p class="meta" role="status">${$('topic-search').value.trim() ? 'No matching topics.' : 'No topics yet.'}</p>`}
+    ${listed.map(
       (topic) => html`
         <button
           type="button"
           id=${`topic-${topic.id}`}
-          ?hidden=${topic.archived !== $('archived-topics').checked && topic.id !== selected}
           aria-current=${topic.id === selected ? 'page' : nothing}
           @click=${action(() => selectTopic(topic.id))}
         >
           ${topic.pinned ? html`<sola-icon name="Pin"></sola-icon><span class="sr-only">Pinned: </span>` : nothing}
-          <span class="topic-label" title=${topic.title || 'Untitled topic'}>${`${topic.title || 'Untitled topic'}${topic.archived ? ' (archived)' : ''}`}</span>
+          <span class="topic-label" title=${topic.title || 'Untitled topic'}>${topic.title || 'Untitled topic'}</span>
+          ${topic.last_message_at
+            ? html`<time class="topic-time" datetime=${topic.last_message_at}>${shortDate.format(new Date(topic.last_message_at))}</time>`
+            : nothing}
         </button>
       `
     )}`,
@@ -727,12 +743,12 @@ function renderTopics(revealSelection = true) {
 function revealTopic() {
   $(`topic-${selected}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
-async function loadPinnedTopics(archived, signal) {
+async function loadPinnedTopics(signal) {
   const items = [];
   let after = null;
   do {
     const result = await api(
-      `/sessions?limit=100&include_ephemeral=true&pinned=true&archived=${archived}${after ? `&after=${encodeURIComponent(after)}` : ''}`,
+      `/sessions?limit=100&include_ephemeral=true&pinned=true${after ? `&after=${encodeURIComponent(after)}` : ''}`,
       { signal }
     );
     items.push(...result.items);
@@ -742,10 +758,9 @@ async function loadPinnedTopics(archived, signal) {
 }
 async function loadTopics(more = false, signal) {
   const token = ++topicGeneration;
-  const archived = $('archived-topics').checked;
   const [result, pinned] = await Promise.all([
-    api(`/sessions?limit=50&include_ephemeral=true&pinned=false&archived=${archived}&q=${encodeURIComponent($('topic-search').value)}${more && topicCursor ? `&after=${encodeURIComponent(topicCursor)}` : ''}`, { signal }),
-    more ? [] : loadPinnedTopics(archived, signal)
+    api(`/sessions?limit=50&include_ephemeral=true&pinned=false&q=${encodeURIComponent($('topic-search').value)}${more && topicCursor ? `&after=${encodeURIComponent(topicCursor)}` : ''}`, { signal }),
+    more ? [] : loadPinnedTopics(signal)
   ]);
   if (token !== topicGeneration) return;
   if (!more) {
@@ -888,11 +903,10 @@ async function boot() {
       /* topic may have been removed */
     }
   }
-  if (topics.size)
-    await selectTopic(
-      linked && topics.has(linked) ? linked
-        : topics.has(selected) ? selected : topics.has(saved) ? saved : topics.keys().next().value
-    );
+  const target = linked && topics.has(linked) ? linked
+    : topics.has(selected) ? selected : topics.has(saved) ? saved
+      : [...topics.values()].filter((topic) => !topic.archived).sort(byRecency)[0]?.id;
+  if (target) await selectTopic(target);
   else {
     setConnection(navigator.onLine ? 'ready' : 'offline');
     setTopicHeading();
@@ -944,27 +958,28 @@ function jumpLatest() {
   $('latest').classList.remove('unseen');
 }
 
-function newTopic() {
-  editingTopic = false;
-  text($('topic-error'), '');
-  text($('topic-dialog-title'), 'New topic');
-  $('topic-form').reset();
-  $('mode').disabled = false;
-  $('pinned').disabled = $('archived').disabled = true;
-  $('export-topic').hidden = true;
-  $('schedule-follow-up').hidden = true;
-  $('topic-dialog').showModal();
+async function newTopic() {
+  if (creatingTopic) return;
+  creatingTopic = true;
+  try {
+    const topic = await api('/sessions', { method: 'POST', body: {} });
+    mergeTopic(topic);
+    $('topic-search').value = '';
+    await selectTopic(topic.id);
+    await loadTopics();
+    $('draft').focus();
+  } finally {
+    creatingTopic = false;
+  }
 }
 
 function editTopic() {
-  editingTopic = true;
   text($('topic-error'), '');
   const topic = topics.get(selected);
-  text($('topic-dialog-title'), 'Topic details');
-  $('topic-name').value = topic.title;
-  $('mode').value = topic.mode;
-  $('mode').disabled = true;
-  $('pinned').disabled = $('archived').disabled = false;
+  // The defaults record what was shown, so Save sends only what the operator changed.
+  $('topic-name').value = $('topic-name').defaultValue = topic.title;
+  $('mode').value = $('mode').dataset.shown = topic.mode;
+  $('mode').disabled = runs.size > 0 || outbox.some((item) => item.session_id === selected);
   $('pinned').checked = topic.pinned;
   $('archived').checked = topic.archived;
   $('export-topic').hidden = false;
@@ -1104,7 +1119,6 @@ async function importTopic(event) {
     const topic = await api(`/sessions/${importBatch.at(-1).sessionId}`);
     topics.set(topic.id, topic);
     $('topic-search').value = '';
-    $('archived-topics').checked = topic.archived;
     await selectTopic(topic.id);
     await loadTopics();
     $('import-dialog').close();
@@ -1125,17 +1139,18 @@ async function saveTopic(event) {
   if (submit.disabled) return;
   submit.disabled = true;
   try {
-    const topic = await api(editingTopic ? `/sessions/${selected}` : '/sessions', {
-      method: editingTopic ? 'PATCH' : 'POST',
-      body: editingTopic
-        ? {
-            title: $('topic-name').value,
-            pinned: $('pinned').checked,
-            archived: $('archived').checked
-          }
-        : { title: $('topic-name').value, mode: $('mode').value }
+    const name = $('topic-name');
+    const mode = $('mode');
+    const topic = await api(`/sessions/${selected}`, {
+      method: 'PATCH',
+      body: {
+        ...(name.value !== name.defaultValue ? { title: name.value } : {}),
+        ...(mode.value !== mode.dataset.shown ? { mode: mode.value } : {}),
+        pinned: $('pinned').checked,
+        archived: $('archived').checked
+      }
     });
-    topics.set(topic.id, topic);
+    mergeTopic(topic);
     $('topic-dialog').close();
     await selectTopic(topic.id);
     await loadTopics();
@@ -1191,7 +1206,7 @@ document.addEventListener('sola-image-selected', (event) => {
 customElements.define('sola-app', SolaApp);
 document.querySelector('sola-app').actions = {
   initialize,
-  newTopic,
+  newTopic: action(newTopic),
   loadTopics,
   revealTopic,
   openManagedTopic,

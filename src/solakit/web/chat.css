@@ -244,11 +244,6 @@ input[type='checkbox'] {
 #topic-search {
   padding-inline-start: 32px;
 }
-.archive-toggle {
-  margin: 0;
-  padding-inline: 4px;
-  color: var(--muted);
-}
 .topic-list {
   flex: 1 0 56px;
   min-height: 0;
@@ -267,17 +262,26 @@ input[type='checkbox'] {
 }
 #topics button {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0 8px;
   text-align: start;
   min-width: 0;
   border-color: transparent;
   padding-inline: 8px;
 }
 .topic-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.topic-time {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.75em;
+  font-weight: 400;
 }
 #topics button[aria-current='page'] {
   background: var(--tint);

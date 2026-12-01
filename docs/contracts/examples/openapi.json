@@ -1744,6 +1744,79 @@
         "title": "SessionInput",
         "type": "object"
       },
+      "SessionListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "default": false,
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SessionMode",
+            "default": "shared"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Session Id"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "last_message_at"
+        ],
+        "title": "SessionListItem",
+        "type": "object"
+      },
       "SessionMode": {
         "enum": [
           "shared",
@@ -1766,6 +1839,16 @@
               }
             ],
             "title": "Archived"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pinned": {
             "anyOf": [
@@ -9007,7 +9090,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Session"
+                  "$ref": "#/components/schemas/SessionListItem"
                 }
               }
             },

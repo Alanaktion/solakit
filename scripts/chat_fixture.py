@@ -208,6 +208,10 @@ def main() -> None:
                     ],
                 },
             )
+        if body["messages"][0]["content"].startswith("Name the conversation"):
+            title = {"role": "assistant", "content": "Fixture topic name"}
+            choice = {"index": 0, "finish_reason": "stop", "message": title}
+            return httpx2.Response(200, json={"model": "fixture-qwen", "choices": [choice]})
         latest = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
         if isinstance(latest, list):
             latest = next(part["text"] for part in latest if part.get("type") == "text")

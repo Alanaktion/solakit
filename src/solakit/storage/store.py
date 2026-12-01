@@ -186,6 +186,16 @@ def topic_match(session: str) -> str:
     )
 
 
+def last_message(session: str) -> str:
+    """SQL for the time of a session's latest public conversation message."""
+    # shortcut: computed per listed session; store it on the session row if listing gets slow.
+    return (
+        "(SELECT MAX(entities.created_at) FROM entities WHERE entities.kind='message' "
+        f"AND entities.session_id={session} "
+        f"AND json_extract(entities.body,'$.role')!='tool' AND {PUBLIC_MESSAGE})"
+    )
+
+
 def valid_id(value: str) -> str:
     return ID_ADAPTER.validate_python(value)
 
@@ -956,11 +966,26 @@ class Store:
         title: str | None = None,
         archived: bool | None = None,
         pinned: bool | None = None,
+        mode: SessionMode | None = None,
     ) -> Session:
         old = self.session(identity)
+        if (
+            mode not in (None, old.mode)
+            and self.db.execute(
+                "SELECT 1 FROM entities WHERE (kind='run' AND session_id=?) OR (kind='job' "
+                "AND json_extract(body,'$.session_id')=? AND NOT json_extract(body,'$.deleted'))",
+                (identity, identity),
+            ).fetchone()
+        ):
+            raise ValueError("memory mode is fixed once a topic has messages or schedules")
         changes = {
             key: value
-            for key, value in {"title": title, "archived": archived, "pinned": pinned}.items()
+            for key, value in {
+                "title": title,
+                "archived": archived,
+                "pinned": pinned,
+                "mode": mode,
+            }.items()
             if value is not None
         }
         session = Session.model_validate(old.model_dump() | changes)
@@ -981,6 +1006,10 @@ class Store:
             self._commit(changed)
         return len(changed)
 
+    def last_message_at(self, identity: str) -> datetime | None:
+        row = self.db.execute(f"SELECT {last_message('?')}", (valid_id(identity),)).fetchone()
+        return None if row[0] is None else datetime.fromisoformat(row[0])
+
     def list_sessions(
         self,
         *,
@@ -991,19 +1020,21 @@ class Store:
         q: str = "",
         pinned: bool | None = None,
     ) -> list[Session]:
+        """Most recent message first; a topic without messages sorts by its creation."""
         page_limit(limit)
         if after is not None:
             valid_id(after[1])
             after = (TIME_ADAPTER.validate_json(canonical(after[0])).isoformat(), after[1])
-        # Metadata lives in state.db; JSON fields are indexed by the page's stable creation key.
-        after_at, after_id = after or ("", "")
+        after_at, after_id = after or (None, None)
         rows = self.db.execute(
-            "SELECT s.id FROM entities s WHERE s.kind='session' "
-            "AND (s.created_at,s.id)>(:after_at,:after_id) "
+            f"SELECT s.id, COALESCE({last_message('s.id')},s.created_at) AS activity_at "
+            "FROM entities s WHERE s.kind='session' "
+            "AND (:after_at IS NULL OR (activity_at,s.id)<(:after_at,:after_id)) "
             "AND json_extract(s.body,'$.archived')=:archived "
             "AND (:ephemeral OR json_extract(s.body,'$.mode')!='ephemeral') "
             "AND (:pinned IS NULL OR json_extract(s.body,'$.pinned')=:pinned) "
-            f"AND {topic_match('s')} ORDER BY s.created_at,s.id LIMIT :limit",
+            f"AND {topic_match('s')} ORDER BY activity_at DESC,s.id DESC "
+            "LIMIT :limit",
             {
                 "after_at": after_at,
                 "after_id": after_id,

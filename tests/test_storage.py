@@ -66,9 +66,9 @@ def test_sessions_admission_pages_events_and_restart(tmp_path: Path) -> None:
         sessions = [store.create_session(title=f"Topic {index}") for index in range(3)]
         session = sessions[0]
         ephemeral = store.create_session(mode=SessionMode.EPHEMERAL)
-        assert store.list_sessions(limit=1) == [session]
-        cursor = (session.created_at.isoformat(), session.id)
-        assert store.list_sessions(after=cursor) == sessions[1:]
+        assert store.list_sessions(limit=1) == [sessions[2]]
+        cursor = (sessions[2].created_at.isoformat(), sessions[2].id)
+        assert store.list_sessions(after=cursor) == sessions[1::-1]
         assert ephemeral not in store.list_sessions()
         request_id = new_id()
         run = store.admit(
@@ -135,7 +135,7 @@ def test_session_title_search_survives_restart(tmp_path: Path) -> None:
             ("it's", [sessions[3]]),
             ("' OR 1=1 --", []),
             ("missing", []),
-            ("   ", sessions),
+            ("   ", sessions[::-1]),
         ]:
             assert store.list_sessions(q=query) == expected
         store.update_session(sessions[0].id, title="Renamed")

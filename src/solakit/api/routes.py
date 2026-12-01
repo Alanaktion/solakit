@@ -245,6 +245,7 @@ class SessionPatch(Input):
     title: str | None = Field(default=None, max_length=256)
     archived: StrictBool | None = None
     pinned: StrictBool | None = None
+    mode: SessionMode | None = None
 
 
 class SessionArchive(Input):
@@ -266,6 +267,10 @@ class SessionCatalogQuery(Input):
     created_before: Timestamp | None = None
     activity_from: Timestamp | None = None
     activity_before: Timestamp | None = None
+
+
+class SessionListItem(Session):
+    last_message_at: Timestamp | None
 
 
 class SessionCatalogItem(Session):
@@ -434,6 +439,7 @@ def create_app(
         try:
             yield
         finally:
+            await service.stop()
             await context.stop()
 
     app = FastAPI(title="Sola", version="1", lifespan=lifespan)
@@ -564,6 +570,11 @@ def create_app(
         auth.logout(request.state.login, all_sessions=True)
         return Response(status_code=204)
 
+    def listed(session: Session) -> SessionListItem:
+        return SessionListItem(
+            **session.model_dump(), last_message_at=store.last_message_at(session.id)
+        )
+
     @app.post("/api/v1/sessions", status_code=201)
     async def create_session(body: SessionInput) -> Session:
         return store.create_session(mode=body.mode, title=body.title)
@@ -586,10 +597,15 @@ def create_app(
             q=q,
             pinned=pinned,
         )
+        cursor_after = after
+        if items:
+            last = items[-1]
+            activity = store.last_message_at(last.id) or last.created_at
+            cursor_after = f"{activity.isoformat()},{last.id}"
         return bounded(
             {
-                "items": [item.model_dump(mode="json") for item in items],
-                "next": f"{items[-1].created_at.isoformat()},{items[-1].id}" if items else after,
+                "items": [listed(item).model_dump(mode="json") for item in items],
+                "next": cursor_after,
             }
         )
 
@@ -659,8 +675,8 @@ def create_app(
         return {"items": profiles}
 
     @app.get("/api/v1/sessions/{session_id}")
-    async def session(session_id: ID) -> Session:
-        return store.session(session_id)
+    async def session(session_id: ID) -> SessionListItem:
+        return listed(store.session(session_id))
 
     @app.get(SESSION_EXPORT_PATH, response_class=Response)
     async def export_topic(session_id: ID) -> Response:

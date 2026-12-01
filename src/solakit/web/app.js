@@ -64,10 +64,6 @@ export class SolaApp extends SolaElement {
               @input=${action(() => loadTopics())}
             />
           </div>
-          <label class="archive-toggle"
-            ><input @change=${action(() => loadTopics())} id="archived-topics" type="checkbox" />
-            Archived topics</label
-          >
           <div class="topic-list">
             <nav id="topics" aria-label="Choose a topic"></nav>
             <button @click=${action(() => loadTopics(true))} id="more-topics" hidden>
@@ -199,10 +195,11 @@ export class SolaApp extends SolaElement {
       </dialog>
       <dialog id="topic-dialog" aria-labelledby="topic-dialog-title">
         <form @submit=${saveTopic} id="topic-form">
-          <h2 id="topic-dialog-title">New topic</h2>
+          <h2 id="topic-dialog-title">Topic details</h2>
           <p id="topic-error" role="alert"></p>
           <label for="topic-name">Title</label
-          ><input id="topic-name" maxlength="256" autocomplete="off" autofocus />
+          ><input id="topic-name" maxlength="256" autocomplete="off" autofocus
+            placeholder="Named from the first message" />
           <label for="mode">Memory mode</label
           ><select id="mode">
             <option value="shared">Shared memory</option>
