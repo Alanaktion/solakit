@@ -1,5 +1,5 @@
 import { html } from './lit-core.min.js';
-import { $, action, SolaElement, agentName } from './ui.js';
+import { $, action, SolaElement, agentEmoji, agentName } from './ui.js';
 import { settingsTemplate } from './settings.js';
 import { closeResult } from './result.js';
 import './topics.js';
@@ -43,7 +43,7 @@ export class SolaApp extends SolaElement {
       <div id="sidebar-slot">
         <aside id="sidebar" class="sidebar" aria-label="Topics">
           <div class="sidebar-heading">
-            <div class="brand">🌙 ${agentName}</div>
+            <div class="brand">${agentEmoji} ${agentName}</div>
             <button type="button" id="topics-close" class="icon-button drawer-only"
               aria-label="Close topics" title="Close topics" autofocus
               @click=${() => $('topics-drawer').close()}>

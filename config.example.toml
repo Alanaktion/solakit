@@ -3,6 +3,8 @@
 # Paths are relative to this file. No services are contacted by check.
 schema_version = 1
 agent_name = "Sola"
+# Emoji shown in the web UI and favicon.
+agent_emoji = "🌙"
 # Optional user.css in data_dir overrides the default UI stylesheet on page reload.
 data_dir = "~/.local/share/sola"
 # Explicit import modules for installed trusted packs; loading grants no access.

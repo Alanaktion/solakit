@@ -89,7 +89,9 @@ WEB_ASSETS = (
     "lit-core.min.js",
     "lucide.min.js",
 )
-PUBLIC_WEB_PATHS = {"/", "/assets/user.css"} | {f"/assets/{name}" for name in WEB_ASSETS}
+PUBLIC_WEB_PATHS = {"/", "/favicon.svg", "/assets/user.css"} | {
+    f"/assets/{name}" for name in WEB_ASSETS
+}
 
 
 def failure(status: int, code: str, message: str) -> JSONResponse:
@@ -450,7 +452,9 @@ def create_app(
     async def chat() -> HTMLResponse:
         shell = (WEB_DIR / "index.html").read_text(encoding="utf-8")
         return HTMLResponse(
-            shell.replace("{{agent_name}}", escape(context.profile.agent_name)),
+            shell.replace("{{agent_name}}", escape(context.profile.agent_name)).replace(
+                "{{agent_emoji}}", escape(context.profile.agent_emoji)
+            ),
             headers={
                 "Content-Security-Policy": "default-src 'self'; script-src 'self'; "
                 "style-src 'self'; img-src 'self' blob:; connect-src 'self'; "
@@ -458,6 +462,15 @@ def create_app(
                 "Referrer-Policy": "no-referrer",
             },
         )
+
+    @app.get("/favicon.svg", include_in_schema=False)
+    async def favicon() -> Response:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<text x="50" y="50" font-size="80" text-anchor="middle" '
+            f'dominant-baseline="central">{escape(context.profile.agent_emoji)}</text></svg>'
+        )
+        return Response(svg, media_type="image/svg+xml")
 
     @app.get("/assets/user.css", include_in_schema=False)
     async def user_css() -> Response:

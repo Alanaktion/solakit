@@ -1350,6 +1350,10 @@ def test_chat_shell_is_public_but_runtime_stays_authenticated(client: TestClient
     assert response.status_code == 200
     assert "<sola-app></sola-app>" in response.text
     assert '<meta name="agent-name" content="Sola" />' in response.text
+    assert '<meta name="agent-emoji" content="🌙" />' in response.text
+    icon = client.get("/favicon.svg")
+    assert icon.status_code == 200 and icon.headers["content-type"] == "image/svg+xml"
+    assert "🌙" in icon.text
     assert response.text.index("/assets/chat.css") < response.text.index("/assets/user.css")
     assert PASSWORD not in response.text
     assert "script-src 'self'" in response.headers["content-security-policy"]

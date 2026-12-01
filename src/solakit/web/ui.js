@@ -24,6 +24,7 @@ class SolaIcon extends HTMLElement {
 customElements.define('sola-icon', SolaIcon);
 
 export const $ = (id) => document.getElementById(id);
+export const agentEmoji = document.querySelector('meta[name="agent-emoji"]').content;
 export const agentName = document.querySelector('meta[name="agent-name"]').content;
 export const active = (run) => ['queued', 'running'].includes(run.state);
 // Light DOM keeps the shared stylesheet, labels and fragment links working across components.
