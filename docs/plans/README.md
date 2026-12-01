@@ -8,6 +8,11 @@ for setup and recovery.
 See the [built-in integration migration](TOOL-INTEGRATIONS.md) for email reads, SMTP storage,
 and the next read integration.
 
+## Runtime follow-up
+
+See [concurrent inference](CONCURRENT-INFERENCE.md) for a configurable request cap
+covering conversations, topic naming, scheduled work and delegated workers.
+
 ## Follow-up tool plans
 
 | Plan | First tool surface |
