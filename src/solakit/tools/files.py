@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import stat
 import sys
@@ -41,8 +42,31 @@ RENAME_EXCL = 0x00000004  # macOS
 RENAME_NOREPLACE = 1  # Linux
 
 
-def _deny() -> ToolError:
-    return ToolError("Path is outside permitted file access", ErrorCode.TOOL_DENIED)
+def _deny(reason: str = "Path is outside permitted file access") -> ToolError:
+    return ToolError(reason, ErrorCode.TOOL_DENIED)
+
+
+def _refusal(reason: str, raw: str, path: Path | None, roots: tuple[Path, ...]) -> ToolError:
+    """Explain a refusal with the resolved path and the effective workspace roots."""
+    shown = ", ".join(map(str, roots[:8])) + (", …" if len(roots) > 8 else "")
+    resolved = f"; resolved: {path}" if path is not None and str(path) != raw else ""
+    return _deny(
+        f"Path refused: {reason}. Requested: {raw!r}{resolved}; "
+        f"workspace roots: {shown or 'none configured'}."
+    )
+
+
+def _os_reason(error: OSError, path: Path) -> str:
+    if error.errno == errno.ELOOP or (error.errno == errno.ENOTDIR and os.path.islink(path)):
+        target = os.path.realpath(path)
+        return f"{path} is a symbolic link (to {target}); file tools do not follow symlinks"
+    if error.errno == errno.ENOENT:
+        return f"{path} does not exist"
+    if error.errno == errno.ENOTDIR:
+        return f"{path} is not a directory"
+    if error.errno in (errno.EACCES, errno.EPERM):
+        return f"the operating system denied access to {path}"
+    return f"{path} cannot be opened ({os.strerror(error.errno or 0)})"
 
 
 def _decode(raw: bytes) -> str:
@@ -84,7 +108,7 @@ def _git_roots(roots: tuple[Path, ...]) -> set[Path]:
     protected: set[Path] = set()
 
     def inaccessible(error: OSError) -> None:
-        raise _deny()
+        raise _deny(f"Cannot scan {error.filename} for Git metadata: {error.strerror}")
 
     for root in roots:
         markers.update(parent / ".git" for parent in (root, *root.parents))
@@ -109,7 +133,7 @@ def _git_roots(roots: tuple[Path, ...]) -> set[Path]:
             with target.open("rb") as stream:
                 content = stream.read(4097)
             if len(content) > 4096:
-                raise _deny()
+                raise _deny(f"Git metadata pointer is too large: {target}")
             if content.startswith(b"gitdir:"):
                 target = (marker.parent / os.fsdecode(content[7:].strip())).resolve()
                 protected.add(target)
@@ -118,7 +142,7 @@ def _git_roots(roots: tuple[Path, ...]) -> set[Path]:
             with common.open("rb") as stream:
                 content = stream.read(4097)
             if len(content) > 4096:
-                raise _deny()
+                raise _deny(f"Git commondir pointer is too large: {common}")
             protected.add((target / os.fsdecode(content.strip())).resolve())
     return protected
 
@@ -138,30 +162,96 @@ class GuardedFiles:
         self.confirm_effect = confirm_effect
         self.record_artifact = record_artifact
 
+    def resolve_path(self, raw: str, profile: EffectiveProfile | None = None) -> Path:
+        """Map a tool path onto a canonical workspace root, or explain why it is refused.
+
+        `~` expands to the home directory and relative paths resolve against the first
+        workspace root. An absolute path that reaches a root through an alias (a symlinked
+        or differently cased ancestor) is rewritten onto the canonical root; components
+        below the root are still walked without following symlinks.
+        """
+        profile = profile or self.authority("files.read")
+        roots = profile.workspace_roots
+        if not raw or "\x00" in raw:
+            raise _refusal("the path is empty or contains a NUL byte", raw, None, roots)
+        try:
+            path = Path(raw).expanduser()
+        except RuntimeError:
+            raise _refusal(
+                "its home directory prefix cannot be expanded", raw, None, roots
+            ) from None
+        if ".." in path.parts:
+            raise _refusal("'..' components are not allowed", raw, None, roots)
+        if not roots:
+            raise _refusal("this profile has no workspace roots", raw, None, roots)
+        if not path.is_absolute():
+            path = roots[0] / path
+        if not any(path.is_relative_to(root) for root in roots):
+            path = self._alias(path, roots)
+        if not any(path.is_relative_to(root) for root in roots):
+            raise _refusal("it is outside the workspace roots", raw, path, roots)
+        return path
+
+    @staticmethod
+    def _alias(path: Path, roots: tuple[Path, ...]) -> Path:
+        # Configured roots are canonical (symlinks resolved); a request may name the same
+        # directory through /var -> /private/var, a symlinked ~/Projects, or another case.
+        identities: dict[tuple[int, int], Path] = {}
+        for root in roots:
+            try:
+                info = os.stat(root)
+            except OSError:
+                continue
+            identities.setdefault((info.st_dev, info.st_ino), root)
+        for ancestor in (path, *path.parents):
+            try:
+                info = os.stat(ancestor)
+            except OSError:
+                continue
+            match = identities.get((info.st_dev, info.st_ino))
+            if match is not None:
+                return match / path.relative_to(ancestor)
+        return path
+
+    def _protection(self, profile: EffectiveProfile, path: Path) -> str | None:
+        labels: list[tuple[Path, str]] = [
+            (root, "Solakit source or pack code") for root in self.protected
+        ]
+        labels += [(profile.data_dir, "the Solakit data directory")]
+        labels += [(p, "a configured prompt or identity file") for p in profile.fragments]
+        labels += [
+            (p, "a configured prompt or identity file")
+            for p in (profile.soul_file, profile.curated_memory_file)
+            if p is not None
+        ]
+        for root, label in labels:
+            if path == root or path.is_relative_to(root):
+                return f"{root} is protected ({label})"
+        return None
+
     @contextmanager
     def _parent(
         self, raw: str, *, write: bool, protect_git: bool = False
     ) -> Iterator[tuple[int, str]]:
         profile = self.authority("files.write" if write else "files.read")
-        if not raw or "\x00" in raw or ".." in Path(raw).parts:
-            raise _deny()
-        path = Path(raw)
-        if not path.is_absolute():
-            path = profile.workspace_roots[0] / path if profile.workspace_roots else path
-        # macOS /tmp and /var may themselves be aliases; configured roots are canonical.
-        if not path.is_absolute() or not any(
-            path.is_relative_to(root) for root in profile.workspace_roots
-        ):
-            raise _deny()
+        roots = profile.workspace_roots
+        path = self.resolve_path(raw, profile)
         protected = self.protected_paths(profile)
         if write or protect_git:
-            protected |= _git_roots(profile.workspace_roots)
+            protected |= _git_roots(roots)
             if any(part.casefold() == ".git" for part in path.parts):
-                raise _deny()
+                raise _refusal("Git metadata (.git) cannot be accessed", raw, path, roots)
         if write:
             protected.update(profile.git_reserved)
         if any(path == root or path.is_relative_to(root) for root in protected):
-            raise _deny()
+            reason = self._protection(profile, path)
+            if reason is None:
+                reason = (
+                    "it is inside a reserved Git checkout"
+                    if any(path.is_relative_to(r) for r in profile.git_reserved) and write
+                    else "it is inside Git metadata"
+                )
+            raise _refusal(reason, raw, path, roots)
         identities = set()
         for root in protected:
             try:
@@ -170,31 +260,42 @@ class GuardedFiles:
                 continue
             identities.add((info.st_dev, info.st_ino))
 
+        current = Path("/")
+
         def check(info: os.stat_result) -> None:
             if (info.st_dev, info.st_ino) in identities:
-                raise _deny()
+                raise _refusal(f"{current} is an alias of a protected path", raw, path, roots)
 
+        walked = False
         fd = os.open("/", DIRECTORY)
         try:
             for part in path.parts[1:-1]:
+                current = current / part
                 child = os.open(part, DIRECTORY, dir_fd=fd)
                 os.close(fd)
                 fd = child
                 check(os.fstat(fd))
+            current = path
             try:
                 check(os.stat(path.name, dir_fd=fd, follow_symlinks=False))
             except FileNotFoundError:
                 pass
+            walked = True
             yield fd, path.name
-        except OSError:
-            raise _deny() from None
+        except OSError as error:
+            reason = _os_reason(error, current if not walked else path)
+            raise _refusal(reason, raw, path, roots) from None
         finally:
             os.close(fd)
 
     @staticmethod
     def _regular(info: os.stat_result) -> None:
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise _deny()
+        if not stat.S_ISREG(info.st_mode):
+            raise _deny(
+                "Path refused: not a regular file (directories, links and devices are refused)"
+            )
+        if info.st_nlink != 1:
+            raise _deny("Path refused: the file has multiple hard links and may alias another file")
 
     @staticmethod
     def _require_vacant(parent: int, name: str) -> None:
@@ -228,9 +329,13 @@ class GuardedFiles:
     @contextmanager
     def scan_directory(self, path: str) -> Iterator[Iterator[os.DirEntry[str]]]:
         """Yield a guarded directory's entries; callers check each entry's type."""
-        with self._parent(str(Path(path) / ".listing"), write=False) as (parent, _):
-            with os.scandir(parent) as children:
-                yield children
+        with self._parent(path, write=False) as (parent, name):
+            fd = os.open(name or ".", DIRECTORY, dir_fd=parent)
+            try:
+                with os.scandir(fd) as children:
+                    yield children
+            finally:
+                os.close(fd)
 
     @contextmanager
     def command_directory(self, path: str, *, write: bool = True) -> Iterator[int]:

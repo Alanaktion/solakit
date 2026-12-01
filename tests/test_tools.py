@@ -1014,3 +1014,72 @@ def test_glob_and_regex_grep_with_context(tmp_path: Path) -> None:
             assert receipt.failure and receipt.failure.code == ErrorCode.INVALID_INPUT
         assert h.dispatch("files.grep", path="SOUL.md", pattern=".").status == "denied"
         assert h.dispatch("files.glob", path="alias-dir", pattern="*").status == "denied"
+
+
+def test_paths_expand_home_resolve_relative_and_accept_root_aliases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    with opened(tmp_path) as h:
+        (h.root / "project").mkdir()
+        (h.root / "project" / "note.txt").write_text("hello")
+        assert h.dispatch("files.read", path="project/note.txt").result == "hello"
+        assert h.dispatch("files.read", path="~/workspace/project/note.txt").result == "hello"
+        listing = json.loads(str(h.dispatch("files.list", path="~/workspace/project").result))
+        assert [entry["name"] for entry in listing["entries"]] == ["note.txt"]
+        # A symlinked ancestor (like a linked ~/Projects or macOS /var) maps to the root.
+        (tmp_path / "Projects").symlink_to(h.root, target_is_directory=True)
+        for path in (str(tmp_path / "Projects" / "project"), "~/Projects/project"):
+            listing = json.loads(str(h.dispatch("files.list", path=path).result))
+            assert [entry["name"] for entry in listing["entries"]] == ["note.txt"], path
+        assert h.dispatch("files.list", path="~/Projects").status == "succeeded"
+        written = h.dispatch("files.write", path="~/Projects/project/new.txt", content="x")
+        assert written.status == "succeeded"
+        assert (h.root / "project" / "new.txt").read_text() == "x"
+
+
+def test_configured_workspace_roots_expand_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    (tmp_path / "Projects").mkdir()
+    profile = resolve_profile(
+        OperatorConfig.model_validate(
+            {
+                "data_dir": str(tmp_path / "data"),
+                "model": {"pin": "fixture"},
+                "defaults": {"workspace_roots": ["~/Projects"], "tools": ["files.list"]},
+            }
+        )
+    )
+    assert profile.workspace_roots == ((tmp_path / "Projects").resolve(),)
+
+
+def test_refused_paths_explain_the_reason(tmp_path: Path) -> None:
+    def refusal(name: str, **arguments: Any) -> str:
+        receipt = h.dispatch(name, **arguments)
+        assert receipt.status == "denied" and receipt.failure, receipt
+        return receipt.failure.message
+
+    with opened(tmp_path) as h:
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (h.root / "escape").symlink_to(outside, target_is_directory=True)
+        (h.root / "inside").mkdir()
+        h.dispatcher.protected += (h.root / "inside",)
+        roots = f"workspace roots: {h.root}."
+
+        message = refusal("files.list", path=str(outside))
+        assert "outside the workspace roots" in message and roots in message
+        assert repr(str(outside)) in message
+
+        message = refusal("files.list", path="escape")
+        assert f"{h.root / 'escape'} is a symbolic link (to {outside.resolve()})" in message
+        assert f"resolved: {h.root / 'escape'}" in message and roots in message
+
+        message = refusal("files.list", path="inside")
+        assert f"{h.root / 'inside'} is protected (Solakit source or pack code)" in message
+
+        assert "'..' components are not allowed" in refusal("files.list", path="../")
+        assert f"{h.root / 'missing'} does not exist" in refusal("files.read", path="missing/x")
+        assert ".git" in refusal("files.write", path=".git/config", content="x")
