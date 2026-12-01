@@ -558,6 +558,8 @@ follow-up request, copy the child `session_id` from a result in the current
 parent topic. The child must belong directly to that topic, be unarchived,
 and have no active run. The original worker and its first admission ceiling
 apply alongside the current worker settings and the new parent's grants.
+The model pin and its context size come from current configuration, not the
+first admission.
 Continuations share the same slot, budget, cancellation and result rules.
 The parent evidence links the previous and new worker runs. A fresh interactive
 turn can ask again after an interruption or restart.

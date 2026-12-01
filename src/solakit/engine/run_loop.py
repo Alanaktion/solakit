@@ -781,7 +781,9 @@ class RunLoop:
         ):
             raise ConfigError("Delegation resolver returned a different worker")
         if original is not None:
-            worker = restrict_to_admission(worker, original)
+            # The first admission caps authority, not model choice: use the configured pin.
+            pinned = {key: getattr(worker, key) for key in ("model_pin", "model_context_tokens")}
+            worker = restrict_to_admission(worker, original.model_copy(update=pinned))
         worker = restrict_to_admission(parent, worker)
         tools = worker.tools & WORKER_TOOLS
         if original is not None and original.tools and not tools:

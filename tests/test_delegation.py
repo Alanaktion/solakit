@@ -80,7 +80,9 @@ def get_link(store: Store, run_id: str) -> Delegation:
     return next(record for record in records(store, run_id) if isinstance(record, Delegation))
 
 
-@pytest.mark.parametrize("case", ["continued", "foreign", "busy", "archived", "revoked"])
+@pytest.mark.parametrize(
+    "case", ["continued", "repinned", "foreign", "busy", "archived", "revoked"]
+)
 def test_continue_existing_worker_after_restart(profile: EffectiveProfile, case: str) -> None:
     async def scenario() -> None:
         first, _ = setup(
@@ -99,10 +101,17 @@ def test_continue_existing_worker_after_restart(profile: EffectiveProfile, case:
         question = "Which bird did you identify earlier?"
         arguments = json.dumps({"session_id": original.child_session_id, "task": question})
         replies = [reply("Acknowledged."), reply("", calls=[call("delegate.continue", arguments)])]
-        if case == "continued":
+        succeeds = case in ("continued", "repinned")
+        if succeeds:
             replies.append(reply("Waxwings."))
         replies.append(reply("Follow-up attempt settled."))
-        app, prompts = setup(profile, replies)
+        later = (
+            profile.model_copy(update={"model_pin": "repinned-model"})
+            if case == "repinned"
+            else profile
+        )
+        # The fake server answers as whichever model is configured now.
+        app, prompts = setup(later, [r | {"model": later.model_pin} for r in replies])
         assert app.store and app.runs and app.tools
         store, runs, dispatcher = app.store, app.runs, app.tools
         resolve = dispatcher.current
@@ -131,7 +140,7 @@ def test_continue_existing_worker_after_restart(profile: EffectiveProfile, case:
             turn = submit(topic, "Ask that researcher a narrower question.")
             state = (await runs.wait(turn.id, timeout=3)).state
             (receipt,) = get_receipts(store, turn.id)
-            if case != "continued":
+            if not succeeds:
                 assert state == RunState.FAILED
                 assert receipt.status == ("failed" if case == "busy" else "denied")
                 if case == "busy":
@@ -139,6 +148,7 @@ def test_continue_existing_worker_after_restart(profile: EffectiveProfile, case:
                 assert len(store.runs(original.child_session_id)) == 1
                 return
             assert state == RunState.COMPLETED
+            assert {prompt["model"] for prompt in prompts} == {later.model_pin}
             link = get_link(store, turn.id)
             assert link.child_session_id == original.child_session_id
             assert link.continued_from_run_id == original.child_run_id
