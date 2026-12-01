@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from html import escape
@@ -47,6 +47,7 @@ from solakit.records import (
     Session,
     SessionMode,
     Timestamp,
+    ToolCall,
 )
 from solakit.runtime import ApplicationContext, compose
 from solakit.storage.evidence import StorageError, canonical, digest
@@ -106,8 +107,13 @@ def bounded(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def history_page(rows: list[tuple[int, Any]], after: int, before: int | None) -> dict[str, Any]:
-    result = page(rows, after if before is None else before)
+def history_page(
+    rows: list[tuple[int, Any]],
+    after: int,
+    before: int | None,
+    describe: Callable[[ToolCall], str] | None = None,
+) -> dict[str, Any]:
+    result = page(rows, after if before is None else before, describe)
     if before is not None:
         result["items"].reverse()
     return result
@@ -430,6 +436,7 @@ def create_app(
         profile_names = tuple(config.profiles)
     assert context.store and context.runs and context.tools and context.memory and context.jobs
     store, runs, memory, jobs = context.store, context.runs, context.memory, context.jobs
+    describe = context.tools.registry.describe
     feeds = context.feeds
     assert feeds is not None
     service = ClientService(context, profile_names)
@@ -833,7 +840,10 @@ def create_app(
         before: Annotated[int | None, Query(ge=0)] = None,
     ) -> dict[str, Any]:
         return history_page(
-            store.run_records(run_id, after=after, limit=limit, before=before), after, before
+            store.run_records(run_id, after=after, limit=limit, before=before),
+            after,
+            before,
+            describe,
         )
 
     @app.get("/api/v1/runs/{run_id}/prompts")

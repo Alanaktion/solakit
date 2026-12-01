@@ -47,9 +47,20 @@ async def image(context: ToolContext, args: ImageArguments) -> ToolResult:
 
 
 TOOLS = (
-    Tool("example.read", "Read a workspace text file.", PathArguments, read),
     Tool(
-        "example.write", "Write a workspace text file.", WriteArguments, write, consequential=True
+        "example.read",
+        "Read a workspace text file.",
+        PathArguments,
+        read,
+        describe=lambda args: args.path,
+    ),
+    Tool(
+        "example.write",
+        "Write a workspace text file.",
+        WriteArguments,
+        write,
+        consequential=True,
+        describe=lambda args: args.path,
     ),
     Tool(
         "example.image",

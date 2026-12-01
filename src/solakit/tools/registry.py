@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
-from solakit.records import SessionMode
+from solakit.records import SessionMode, ToolCall
 from solakit.sdk import SDK_VERSION, Origin, Tool, ToolArguments
 from solakit.tools.builtins import builtin_tools
+from solakit.tools.describe import clip, describe_call, fallback
 from solakit.tools.integration import EffectTool, ReadTool, RegisteredTool, WorkspaceTool
 
 if TYPE_CHECKING:
@@ -44,6 +45,8 @@ class Registry:
             or any(not isinstance(origin, Origin) for origin in tool.origins)
         ):
             raise RegistryError(f"invalid tool declaration: {tool.name}")
+        if tool.describe is not None and not callable(tool.describe):
+            raise RegistryError(f"tool describe must be callable: {tool.name}")
         if tool.name in self.tools:
             raise RegistryError(f"duplicate tool: {tool.name}")
         if not inspect.iscoroutinefunction(tool.handler):
@@ -68,6 +71,14 @@ class Registry:
                 "parameters": schema,
             },
         }
+
+    def describe(self, call: ToolCall) -> str:
+        """One readable line for a recorded call; empty when there is nothing to show."""
+        tool = self.tools.get(call.name)
+        if tool is None:
+            # Calls to tools that are no longer registered keep a generic rendering.
+            return clip(fallback(call.arguments))
+        return describe_call(tool.arguments, tool.describe, call.arguments)
 
     def load(self, modules: Iterable[str]) -> None:
         for name in modules:

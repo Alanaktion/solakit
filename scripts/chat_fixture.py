@@ -122,13 +122,16 @@ def main() -> None:
     assert context.model and context.tools and context.store and context.feeds
     images, memory = context.images, context.memory
     assert images and memory
+    granted = ("delegate.run", "feeds.propose")
+    # Recorded fixture calls are described by their registered tools; only some are granted.
+    described = ("files.list", "files.search", "files.write", "shell.exec", "images.generate")
     context.tools.registry = Registry(
         (
             Tool("fixture.pause", "Wait four seconds.", ToolArguments, pause),
-            *(tool for tool in TOOLS if tool.name in ("delegate.run", "feeds.propose")),
+            *(tool for tool in TOOLS if tool.name in granted + described),
         )
     )
-    grants = frozenset(context.tools.registry.tools)
+    grants = frozenset(("fixture.pause", *granted))
     context.profile = profile.model_copy(update={"granted_tools": grants, "tools": grants})
     default_profile = context.tools.current
 
@@ -447,18 +450,33 @@ def main() -> None:
             step = ModelStep(**lineage, index=1, model="fixture-qwen")
             store.append(step)
 
-            def record_call(name: str) -> ToolCall:
+            def record_call(name: str, arguments: dict[str, Any] | None = None) -> ToolCall:
                 call = ToolCall(
                     **lineage,
                     name=name,
                     model_step_id=step.id,
                     provider_tool_call_id=new_id(),
-                    arguments={"fixture": name},
+                    arguments={"fixture": name} if arguments is None else arguments,
                 )
                 store.append(call)
                 return call
 
-            search = record_call("files.search")
+            listing = record_call("files.list", {"path": "~/workspace/notes"})
+            store.append(
+                ToolReceipt(
+                    **lineage,
+                    tool_call_id=listing.id,
+                    status="succeeded",
+                    result=json.dumps({"entries": ["a.md", "b.md"]}),
+                )
+            )
+            shell = record_call("shell.exec", {"argv": ["git", "-C", "repo", "status", "--short"]})
+            store.append(
+                ToolReceipt(
+                    **lineage, tool_call_id=shell.id, status="succeeded", result=" M notes.md\n"
+                )
+            )
+            search = record_call("files.search", {"path": "fixture", "query": "TODO"})
             store.append(
                 ToolReceipt(
                     **lineage,
@@ -467,7 +485,9 @@ def main() -> None:
                     result=json.dumps({"matches": ["one", "two", "three"], "truncated": True}),
                 )
             )
-            long_call = record_call("files.write")
+            long_call = record_call(
+                "files.write", {"path": "fixture/notes.md", "content": "First chunk"}
+            )
             long_text = b"First chunk\n" + b"a" * (65536 - 12) + b"Second chunk\n"
             long_artifact = Artifact.model_validate(store.artifact(new_id(), long_text))
             store.append(
@@ -485,7 +505,7 @@ def main() -> None:
                 ("cancelled", ErrorCode.CANCELLED, "Tool execution cancelled"),
             ]
             for status, code, reason in failures:
-                call = record_call(f"fixture.{status}")
+                call = record_call(f"fixture.{status}", {})
                 store.append(
                     ToolReceipt(
                         **lineage,
@@ -494,10 +514,12 @@ def main() -> None:
                         failure=Failure(code=code, message=reason),
                     )
                 )
-            record_call("fixture.missing")
+            record_call("fixture.missing", {})
 
             def generation() -> ImageGeneration:
-                call = record_call("images.generate")
+                call = record_call(
+                    "images.generate", {"prompt": "A lighthouse at dusk", "width": 64, "height": 64}
+                )
                 body = Artifact.model_validate(store.artifact(new_id(), b"{}"))
                 return ImageGeneration(
                     **lineage,

@@ -82,8 +82,12 @@ server's start/end timestamps and survives reconnect and navigation.
 
 Each turn is one timeline in record order: your message, any text the model
 wrote while working, its tool calls, then the reply. In-between text is muted to
-distinguish it from the final reply. Each tool row shows the name, status icon,
-status in words, and a short outcome or recorded failure reason when available.
+distinguish it from the final reply. Each tool row shows the name, what the call
+does as described by its tool (such as `files.list ~/workspace/notes/` or
+`shell.exec $ git -C repo status --short`), status icon, status in words, and a
+short outcome or recorded failure reason when available. A described success
+leaves “succeeded” to the icon and screen-reader text; every other status stays
+visible.
 Open **View details** while the tool is working or **View result** once it stops.
 A generated image adds a thumbnail to its tool row as soon as it is saved, even
 if the recorded receipt remains uncertain.

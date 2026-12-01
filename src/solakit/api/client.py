@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from io import BytesIO
 from pathlib import PurePath
 from typing import Any
@@ -43,7 +43,10 @@ MAX_STREAMS = 16
 HEARTBEAT_SECONDS = 15
 
 
-def record_view(sequence: int, record: Record) -> dict[str, Any]:
+type Describe = Callable[[ToolCall], str]
+
+
+def record_view(sequence: int, record: Record, describe: Describe | None = None) -> dict[str, Any]:
     kind = next(name for name, cls in RECORDS.items() if isinstance(record, cls))
     body = record.model_dump(mode="json")
     size = len(canonical(body))
@@ -81,14 +84,20 @@ def record_view(sequence: int, record: Record) -> dict[str, Any]:
             for name in type(record).model_fields
             if isinstance(value := getattr(record, name), Artifact)
         }
-    return {"sequence": sequence, "kind": kind, "record": body, "truncated": size > RECORD_BYTES}
+    view = {"sequence": sequence, "kind": kind, "record": body, "truncated": size > RECORD_BYTES}
+    if describe is not None and isinstance(record, ToolCall):
+        # Derived from the full recorded arguments, so truncated calls keep a readable line.
+        view["describe"] = describe(record)
+    return view
 
 
-def page(rows: list[tuple[int, Record]], after: int) -> dict[str, Any]:
+def page(
+    rows: list[tuple[int, Record]], after: int, describe: Describe | None = None
+) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     size = 0
     for sequence, record in rows:
-        view = record_view(sequence, record)
+        view = record_view(sequence, record, describe)
         length = len(canonical(view))
         if items and size + length > PAGE_BYTES:
             break
