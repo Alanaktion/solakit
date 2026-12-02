@@ -63,6 +63,9 @@ max_checks = 300
 # [git.repositories.project]
 # path = "~/workspace/project"
 # branch = "main"
+# Or auto-detect top-level checkouts (alias = directory name, branch = current branch):
+# [git.repositories]
+# repos = ["~/workspace/git", "~/Projects"]
 
 # Optional correspondence checkout. Repository alone reserves it against generic writes.
 # Use a separate checkout for blog and dreams. Seed existing v1 replies before granting publication.

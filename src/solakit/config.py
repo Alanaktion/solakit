@@ -1,5 +1,6 @@
 """Strict operator TOML and immutable, traceable authority snapshots."""
 
+import re
 import tomllib
 from contextlib import suppress
 from fnmatch import fnmatchcase
@@ -167,6 +168,40 @@ class LettersCheckout(GitRepository):
 
 class GitSettings(Value):
     repositories: dict[Name, GitRepository] = Field(default_factory=dict)
+    # Parent directories whose top-level checkouts are auto-detected.
+    repos: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def lift_repos(cls, data: object) -> object:
+        # `[git.repositories] repos = ...` shares the alias table, so "repos" is reserved.
+        if not isinstance(data, dict):
+            return data
+        table = data.get("repositories")
+        if isinstance(table, dict) and "repos" in table:
+            table = dict(table)
+            repos = table.pop("repos")
+            data = {
+                **data,
+                "repositories": table,
+                "repos": [repos] if isinstance(repos, str) else repos,
+            }
+        return data
+
+
+def _detected(parents: list[str], base: Path) -> dict[str, GitRepository]:
+    found: dict[str, GitRepository] = {}
+    for parent in _paths(parents, base, directories=True):
+        for child in sorted(parent.iterdir()):
+            head = child / ".git" / "HEAD"  # worktrees and submodules have a .git file: skipped
+            try:
+                ref = head.read_text().strip()
+            except OSError:
+                continue
+            branch = ref.removeprefix("ref: refs/heads/")
+            if branch != ref and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", child.name):
+                found.setdefault(child.name, GitRepository(path=child.resolve(), branch=branch))
+    return found
 
 
 GIT_READ = frozenset({"git.status", "git.diff"})
@@ -652,7 +687,8 @@ def resolve_profile(
     sources.pop("budgets")
     tools = grants & registered
     repositories = {}
-    for alias, repo in config.git.repositories.items():
+    candidates = _detected(config.git.repos, base) | config.git.repositories
+    for alias, repo in candidates.items():
         root = _paths([str(repo.path)], base, directories=True)[0]
         if any(root.is_relative_to(parent) for parent in roots):
             repositories[alias] = GitRepository(path=root, branch=repo.branch)

@@ -160,7 +160,11 @@ branch, such as `main`. Relative paths resolve from the configuration file.
 List the alias and its purpose in an operator-owned profile prompt fragment so
 Sola can select it in tool calls. Include the checkout in the profile's
 workspace roots and grant the individual tools it needs. Empty
-configuration disables the tools. Matching wildcard grants can expose newly
+configuration disables the tools. Set `repos` in the same table, as one directory
+or an array (`repos = ["~/workspace/git", "~/Projects"]`), to auto-detect every
+top-level checkout there; the alias is the directory name and the branch is the
+checked-out one. Explicit aliases win, `repos` is reserved as an alias, and linked
+worktrees and detached HEADs are skipped. Matching wildcard grants can expose newly
 configured Git tools to new admissions. Pull and publication also require an
 interactive run.
 

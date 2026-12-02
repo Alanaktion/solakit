@@ -333,3 +333,16 @@ def test_revocation_after_waiting_for_blog_checkout_lock(
         denied = asyncio.run(wait_then_revoke())
         assert denied.status == "denied" and denied.effect == "none"
         assert git(remote, "rev-parse", "main") == old
+
+
+def test_repos_directories_are_autodetected(tmp_path: Path) -> None:
+    from solakit.config import GitSettings, _detected
+
+    for parent, name in (("a", "one"), ("b", "two")):
+        (tmp_path / parent / name / ".git").mkdir(parents=True)
+        (tmp_path / parent / name / ".git" / "HEAD").write_text("ref: refs/heads/dev\n")
+    (tmp_path / "a" / "plain").mkdir()
+    settings = GitSettings.model_validate({"repositories": {"repos": ["a", "b"]}})
+    found = _detected(settings.repos, tmp_path)
+    assert sorted(found) == ["one", "two"] and found["one"].branch == "dev"
+    assert GitSettings.model_validate({"repositories": {"repos": "a"}}).repos == ["a"]
