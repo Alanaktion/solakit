@@ -1853,6 +1853,21 @@ try {
       'fixture.cancelled · cancelled · Tool execution cancelled',
       'fixture.missing · no receipt'
     ]) assert.equal(await rows.getByText(label, { exact: true }).count(), 1, label);
+    // Screen-reader-only text in a row must stay inside the history scroller, not
+    // extend the page: a short desktop viewport puts those rows below the fold.
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 1280, height: 400 });
+    const overflow = await page.evaluate(() => {
+      const history = document.querySelector('#history');
+      return {
+        history: [history.scrollHeight, history.clientHeight],
+        page: [document.scrollingElement.scrollHeight, innerHeight],
+        viewport: [innerWidth, innerHeight]
+      };
+    });
+    assert(overflow.history[0] > overflow.history[1], JSON.stringify(overflow));
+    assert(overflow.page[0] <= overflow.page[1], JSON.stringify(overflow));
+    await page.setViewportSize(viewport);
     assert.equal(await generated.locator('img').count(), 1, 'one preview per durable image');
     assert.equal(await late.locator('img').count(), 0);
 
@@ -2159,7 +2174,7 @@ try {
         if (pathname.startsWith('/assets/')) {
           await route.fulfill({ response: await context.request.get(fixture.origin + pathname) });
         } else {
-          await route.fulfill({ contentType: 'text/html', body: '<meta name="agent-name" content="Sola">' +
+          await route.fulfill({ contentType: 'text/html', body: '<meta name="agent-name" content="Sola"><meta name="agent-emoji" content="">' +
             '<link rel="stylesheet" href="/assets/chat.css"><p id="copy-status" role="status"></p>' +
             '<p id="selection">Selected text</p>' });
         }

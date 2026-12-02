@@ -394,6 +394,9 @@ main {
 #history {
   flex: 1;
   min-height: 0;
+  /* Contain absolutely positioned descendants (such as .sr-only text) so they are
+     clipped by this scroller instead of extending the page. */
+  position: relative;
   overflow: auto;
   overflow-anchor: none;
   padding: 16px max(var(--chat-gutter), calc((100% - var(--chat-measure)) / 2));
