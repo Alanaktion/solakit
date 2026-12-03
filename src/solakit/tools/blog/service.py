@@ -106,8 +106,6 @@ class BlogService:
                     image = root / "src/assets/blog-images" / f"{slug}-cover.png"
                     files.write_bytes(str(image), cover, limit=MAX_IMAGE_BYTES)
                     metadata["coverImage"] = f"../../assets/blog-images/{image.name}"
-            elif not 3 <= sum(bool(line.strip()) for line in args.body.splitlines()) <= 15:
-                raise ToolError("Dreams require 3–15 nonempty lines", ErrorCode.INVALID_INPUT)
             try:
                 files.write_text(str(path), markdown(metadata, "\n" + args.body.rstrip() + "\n"))
             except ToolError as error:
