@@ -15,7 +15,7 @@ import httpx2
 from PIL import Image, ImageOps
 from pydantic import JsonValue
 
-from solakit.config import ImageSettings
+from solakit.config import ImageSettings, ImageWorkflow
 from solakit.records import Artifact, ErrorCode, ImageGeneration, ToolCall, new_id
 from solakit.sdk import ToolError
 from solakit.storage.evidence import (
@@ -33,13 +33,50 @@ UPLOAD_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"
 MAX_RESPONSE_BYTES = 1024 * 1024
 
 
-def workflow(args: GenerateImage) -> tuple[bytes, dict[str, Any]]:
-    raw = files("solakit.tools").joinpath("image-workflow.json").read_bytes()
-    graph = json.loads(raw)
-    graph["45"]["inputs"]["text"] = args.prompt
-    graph["41"]["inputs"]["width"] = args.width
-    graph["41"]["inputs"]["height"] = args.height
-    graph["44"]["inputs"]["seed"] = args.seed
+def resolve(args: GenerateImage, settings: ImageSettings) -> tuple[GenerateImage, ImageWorkflow]:
+    """Fill the workflow name and dimensions so the durable record is fully explicit."""
+    name = args.workflow or settings.default
+    flow = settings.workflows.get(name)
+    if flow is None:
+        raise ToolError(
+            f"Unknown image workflow {name!r}; available: {', '.join(sorted(settings.workflows))}",
+            ErrorCode.INVALID_INPUT,
+        )
+    resolved = args.model_copy(
+        update={
+            "workflow": name,
+            "width": args.width or flow.default_width,
+            "height": args.height or flow.default_height,
+        }
+    )
+    return resolved, flow
+
+
+def workflow(
+    args: GenerateImage, flow: ImageWorkflow | None = None
+) -> tuple[bytes, dict[str, Any]]:
+    flow = flow or ImageWorkflow()
+    if flow.file is None:
+        raw = files("solakit.tools").joinpath("image-workflow.json").read_bytes()
+    else:
+        try:
+            raw = flow.file.read_bytes()
+        except OSError as error:
+            raise ToolError("Image workflow file is unreadable") from error
+    try:
+        graph = json.loads(raw)
+        for address, value in (
+            (flow.prompt, args.prompt),
+            (flow.width, args.width or flow.default_width),
+            (flow.height, args.height or flow.default_height),
+            (flow.seed, args.seed),
+        ):
+            node, name = address.split(".")
+            graph[node]["inputs"][name] = value
+        if flow.output not in graph:
+            raise KeyError(flow.output)
+    except (ValueError, KeyError, TypeError) as error:
+        raise ToolError("Image workflow file does not match its configured nodes") from error
     return raw, graph
 
 
@@ -291,7 +328,8 @@ class ImageService:
                 raise ToolError(
                     "An image is pending or uncertain; reconcile before generating again"
                 )
-            raw, graph = workflow(args)
+            args, flow = resolve(args, self.settings)
+            raw, graph = workflow(args, flow)
             identity, requested_id = new_id(), str(uuid4())
             request = canonical({"prompt": graph, "client_id": identity, "prompt_id": requested_id})
             generation = ImageGeneration(
@@ -306,6 +344,7 @@ class ImageService:
                 fingerprint=digest(request),
                 body=Artifact.model_validate(self.store.artifact(new_id(), request)),
                 requested_id=requested_id,
+                output_node=flow.output,
             )
             # Authority is checked before intent; no submission can precede the durable seed.
             begin()
@@ -404,7 +443,7 @@ class ImageService:
                     return
                 if status.get("completed") is not True:
                     raise ToolError("Image history is not terminal")
-                images = history["outputs"]["51"]["images"]
+                images = history["outputs"][generation.output_node]["images"]
                 if not isinstance(images, list) or len(images) != 1:
                     raise ToolError("Workflow must return exactly one image")
                 output = images[0]
@@ -435,6 +474,7 @@ class ImageService:
             if status_code != 200:
                 raise ToolError("Generated image download is unavailable")
             parameters = GenerateImage.model_validate(generation.parameters)
+            assert parameters.width and parameters.height  # resolved before recording
             validate_png(raw, parameters.width, parameters.height)
             artifact = Artifact.model_validate(
                 self.store.artifact(generation.id, raw) | {"media_type": "image/png"}

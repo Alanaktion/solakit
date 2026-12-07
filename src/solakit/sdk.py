@@ -79,7 +79,12 @@ class Files(Protocol):
 
 class Services(Protocol):
     async def generate_image(
-        self, prompt: str, width: int, height: int, seed: int
+        self,
+        prompt: str,
+        width: int | None,
+        height: int | None,
+        seed: int,
+        workflow: str | None = None,
     ) -> JsonValue: ...
 
     def transcript_search(self, query: str, *, limit: int = 20) -> JsonValue: ...

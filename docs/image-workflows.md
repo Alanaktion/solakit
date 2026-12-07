@@ -34,7 +34,8 @@ The only image tool is `images.generate`:
 | Argument | Behavior |
 | --- | --- |
 | `prompt` | Required nonblank text, at most 16,000 characters; node `45.inputs.text`. |
-| `width`, `height` | Optional strict integers, default 768 each; 64–2048 in multiples of 16; node `41`. |
+| `workflow` | Optional configured workflow name; omission uses `images.default`. |
+| `width`, `height` | Optional strict integers, 64–2048 in multiples of 16; omission uses the workflow's defaults (768 for the packaged one). |
 | `seed` | Optional strict integer, 0–2⁶⁴−1; node `44.inputs.seed`. Omission chooses one random integer in [2⁵², 2⁵³), large while exactly representable in browsers. |
 
 The packaged workflow is byte-identical to [examples/image-workflow.json](../examples/image-workflow.json).

@@ -651,7 +651,14 @@ class Invocation:
             | {"media_type": "text/plain"}
         )
 
-    async def generate_image(self, prompt: str, width: int, height: int, seed: int) -> JsonValue:
+    async def generate_image(
+        self,
+        prompt: str,
+        width: int | None,
+        height: int | None,
+        seed: int,
+        workflow: str | None = None,
+    ) -> JsonValue:
         self.authority("files.write")
         if self.dispatcher.images is None:
             raise ToolError("ComfyUI image generation is unavailable")
@@ -659,6 +666,7 @@ class Invocation:
 
         args = GenerateImage(
             prompt=prompt,
+            workflow=workflow,
             width=width,
             height=height,
             seed=seed,

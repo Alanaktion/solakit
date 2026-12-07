@@ -10,13 +10,19 @@ import pytest
 from pydantic import ValidationError
 from test_tools import opened
 
-from solakit.config import ImageSettings
+from solakit.config import ImageSettings, ImageWorkflow
 from solakit.records import ImageGeneration, ToolReceipt
 from solakit.sdk import ToolError
 from solakit.storage.evidence import canonical, digest
 from solakit.storage.store import Store
 from solakit.tools.builtins import GenerateImage
-from solakit.tools.images import MAX_IMAGE_BYTES, ImageService, validate_png, workflow
+from solakit.tools.images import (
+    MAX_IMAGE_BYTES,
+    ImageService,
+    resolve,
+    validate_png,
+    workflow,
+)
 
 
 def png(width: int = 768, height: int = 768) -> bytes:
@@ -105,19 +111,21 @@ async def until_submitted(images: ImageService) -> ImageGeneration:
 
 def test_schema_defaults_and_exact_workflow() -> None:
     schema = GenerateImage.model_json_schema()
-    assert set(schema["properties"]) == {"prompt", "width", "height", "seed"}
+    assert set(schema["properties"]) == {"prompt", "workflow", "width", "height", "seed"}
     assert schema["required"] == ["prompt"]
     args = GenerateImage(prompt="café 🐈")
-    assert args.width == args.height == 768
+    assert args.width is args.height is None
     assert 2**52 <= args.seed < 2**53
-    raw, graph = workflow(args)
+    args, flow = resolve(args, ImageSettings())
+    assert args.width == args.height == 768 and args.workflow == "default"
+    raw, graph = workflow(args, flow)
     original = json.loads(Path("examples/image-workflow.json").read_bytes())
     assert raw == Path("examples/image-workflow.json").read_bytes()
     original["45"]["inputs"]["text"] = args.prompt
     original["44"]["inputs"]["seed"] = args.seed
     assert graph == original and graph["41"]["inputs"]["batch_size"] == 1
     explicit = GenerateImage(prompt="revision", width=1024, height=512, seed=0)
-    _, graph = workflow(explicit)
+    _, graph = workflow(explicit, flow)
     original["45"]["inputs"]["text"] = explicit.prompt
     original["41"]["inputs"].update(width=1024, height=512)
     original["44"]["inputs"]["seed"] = 0
@@ -135,7 +143,7 @@ def test_schema_defaults_and_exact_workflow() -> None:
         {"prompt": "x", "seed": -1},
         {"prompt": "x", "seed": 2**64},
         {"prompt": "x", "seed": None},
-        {"prompt": "x", "workflow": "other"},
+        {"prompt": "x", "workflow": "Other Name"},
     ],
 )
 def test_invalid_arguments(values: dict[str, Any]) -> None:
@@ -406,3 +414,21 @@ def test_verified_reconciliation_of_older_provider_id(tmp_path: Path) -> None:
                 await images.adapter.stop()
 
         asyncio.run(scenario())
+
+
+def test_named_workflows(tmp_path: Path) -> None:
+    graph = json.loads(Path("examples/image-workflow.json").read_bytes())
+    path = tmp_path / "wide.json"
+    path.write_text(json.dumps(graph))
+    settings = ImageSettings(
+        workflows={"wide": ImageWorkflow(file=path, default_width=1024, default_height=512)}
+    )
+    assert settings.default == "default" and set(settings.workflows) == {"default", "wide"}
+    args, flow = resolve(GenerateImage(prompt="p", workflow="wide", height=256), settings)
+    assert (args.width, args.height) == (1024, 256)
+    _, built = workflow(args, flow)
+    assert built["41"]["inputs"]["width"] == 1024 and built["45"]["inputs"]["text"] == "p"
+    with pytest.raises(ToolError):
+        resolve(GenerateImage(prompt="p", workflow="nope"), settings)
+    with pytest.raises(ValidationError):
+        ImageSettings(default="nope")

@@ -260,6 +260,7 @@ class ImageGeneration(Record):
     fingerprint: str
     body: Artifact
     requested_id: str
+    output_node: str = "51"
     submission_id: str | None = None
     state: Literal["intent", "submitted", "completed", "downloaded", "failed", "uncertain"] = (
         "intent"

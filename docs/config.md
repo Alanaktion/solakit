@@ -147,6 +147,13 @@ creation. See the [blog and dream guide](blog.md).
 | `images.timeout_seconds` | integer: `15` | Whole HTTP request deadline, 1–60 seconds. No submission retries or redirects. |
 | `images.poll_seconds` | integer: `2` | Delay between observation passes, 1–60 seconds. |
 | `images.max_checks` | integer: `300` | Persisted observation limit, 1–600. Exhaustion leaves uncertainty and blocks new generation until reconciliation. |
+| `images.default` | string: `"default"` | Workflow used when the model names none. Must exist in `images.workflows`. |
+| `images.workflows.<name>` | table | Named workflow (`[a-z][a-z0-9_-]*`). `default` is the packaged graph unless you define it. |
+
+Each `[images.workflows.<name>]` takes `file` (absolute or `~` path to an API-format graph; omit for the packaged graph),
+`prompt`, `width`, `height`, `seed` (`"<node id>.<input name>"` addresses; defaults `45.text`, `41.width`,
+`41.height`, `44.seed`), `output` (SaveImage node id, default `"51"`), `default_width`/`default_height`
+(64–2048, multiples of 16; default 768) and an optional `description`. The model picks only a name.
 
 One unfinished generation is allowed globally. Set `defaults.budgets.tool_timeout_seconds`
 high enough for the selected endpoint (for example 600, within `active_seconds`).

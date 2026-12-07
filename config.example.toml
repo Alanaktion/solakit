@@ -51,6 +51,16 @@ base_url = "http://127.0.0.1:8188"
 timeout_seconds = 15
 poll_seconds = 2
 max_checks = 300
+# default = "default"   # the packaged graph unless redefined below
+# [images.workflows.wide]
+# file = "~/comfy/wide.json"   # API-format graph
+# prompt = "6.text"
+# width = "5.width"
+# height = "5.height"
+# seed = "3.seed"
+# output = "9"
+# default_width = 1024
+# default_height = 576
 # Image jobs also require explicit job workspace_roots. Give generation enough time:
 # [defaults.budgets] tool_timeout_seconds = 600 (within active_seconds).
 

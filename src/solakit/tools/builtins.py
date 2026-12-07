@@ -63,8 +63,15 @@ class GrepFiles(GlobFiles):
 
 class GenerateImage(ToolArguments):
     prompt: Annotated[str, Field(min_length=1, max_length=16000)]
-    width: Annotated[int, Field(ge=64, le=2048, multiple_of=16)] = 768
-    height: Annotated[int, Field(ge=64, le=2048, multiple_of=16)] = 768
+    workflow: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")] | None = Field(
+        default=None, description="Named workflow; omit for the default."
+    )
+    width: Annotated[int, Field(ge=64, le=2048, multiple_of=16)] | None = Field(
+        default=None, description="Omit for the workflow's default width."
+    )
+    height: Annotated[int, Field(ge=64, le=2048, multiple_of=16)] | None = Field(
+        default=None, description="Omit for the workflow's default height."
+    )
     seed: Annotated[int, Field(ge=0, le=18446744073709551615)] = Field(
         default_factory=lambda: secrets.randbits(52) + 2**52
     )
@@ -185,7 +192,9 @@ async def run_shell(context: ToolContext, args: ShellExec) -> ToolResult:
 
 async def generate_image(context: ToolContext, args: GenerateImage) -> ToolResult:
     return ToolResult(
-        data=await context.services.generate_image(args.prompt, args.width, args.height, args.seed)
+        data=await context.services.generate_image(
+            args.prompt, args.width, args.height, args.seed, args.workflow
+        )
     )
 
 

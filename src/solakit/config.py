@@ -101,17 +101,54 @@ class VisionSettings(ModelEndpoint):
     pin: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 
 
+NodeInput = Annotated[str, Field(pattern=r"^[^.\s]+\.[^.\s]+$")]  # "<node id>.<input name>"
+WorkflowName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+
+
+class ImageWorkflow(Value):
+    """One API-format ComfyUI graph. No file means the packaged default graph."""
+
+    file: Annotated[Path, Field(strict=False)] | None = None
+    prompt: NodeInput = "45.text"
+    width: NodeInput = "41.width"
+    height: NodeInput = "41.height"
+    seed: NodeInput = "44.seed"
+    output: Annotated[str, Field(pattern=r"^\S+$")] = "51"
+    default_width: Annotated[int, Field(ge=64, le=2048, multiple_of=16)] = 768
+    default_height: Annotated[int, Field(ge=64, le=2048, multiple_of=16)] = 768
+    description: Annotated[str, Field(max_length=200)] = ""
+
+    @field_validator("file", mode="before")
+    @classmethod
+    def home(cls, value: object) -> object:
+        return Path(value).expanduser() if isinstance(value, str) else value
+
+
 class ImageSettings(Value):
     enabled: bool = False
     base_url: str = "http://127.0.0.1:8188"
     timeout_seconds: Annotated[int, Field(ge=1, le=60)] = 15
     poll_seconds: Annotated[int, Field(ge=1, le=60)] = 2
     max_checks: Annotated[int, Field(ge=1, le=600)] = 300
+    default: WorkflowName = "default"
+    workflows: dict[WorkflowName, ImageWorkflow] = Field(default_factory=dict)
 
     @field_validator("base_url")
     @classmethod
     def endpoint(cls, value: str) -> str:
         return ModelSettings.endpoint(value).rstrip("/")
+
+    @model_validator(mode="after")
+    def named_workflows(self) -> ImageSettings:
+        # The packaged graph is the implicit "default" unless the operator defines one.
+        if self.default == "default":
+            self.workflows.setdefault("default", ImageWorkflow())
+        if self.default not in self.workflows:
+            raise ValueError(f"images.default {self.default!r} is not a configured workflow")
+        for name, flow in self.workflows.items():
+            if flow.file is not None and not flow.file.is_absolute():
+                raise ValueError(f"images.workflows.{name}.file must be an absolute path")
+        return self
 
 
 class CheckoutSettings(Value):
